@@ -124,6 +124,7 @@ import {
 } from "./composerSend.logic";
 import { useMultipleModelSend } from "./useMultipleModelSend";
 import type { SideChatMessage } from "./useSideChat";
+import type { ChatConversationAdapter } from "./conversationAdapter";
 import type { ThreadBotSummon } from "../rooms/useThreadBotSummon";
 import { type ComposerDispatchMode } from "@n9tools/client-runtime/state/composer-dispatch";
 import {
@@ -316,6 +317,8 @@ interface ComposerSendInput {
   readonly sideChatDisabledReason: string | null;
   /** Present where Labs Rooms is on: a message opening with `@Bot` summons that bot instead. */
   readonly botSummon?: ThreadBotSummon | undefined;
+  /** Adapter hook overriding standard turn dispatch for non-standard chat targets. */
+  readonly onSendMessage?: ChatConversationAdapter["onSendMessage"] | undefined;
   readonly handleNewThreadInActiveProject: () => void;
   readonly persistThreadSettingsForNextTurn: (input: {
     threadId: ThreadId;
@@ -408,6 +411,7 @@ export function useComposerSend(input: ComposerSendInput) {
     onSideChat,
     sideChatDisabledReason,
     botSummon,
+    onSendMessage,
     handleNewThreadInActiveProject,
     persistThreadSettingsForNextTurn,
     linkCheckoutPullRequest,
@@ -604,6 +608,68 @@ export function useComposerSend(input: ComposerSendInput) {
           description: sideChatDisabledReason,
         }),
       );
+      return;
+    }
+    if (
+      onSendMessage !== undefined &&
+      !queuedRunEdit.isEditing &&
+      !answeringQuestion &&
+      !sideChatCommand
+    ) {
+      const draftReplyTo =
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
+      if (
+        Boolean(directAnnotation) ||
+        draftReplyTo !== null ||
+        draftHasNonPromptContent(composerDraftTarget)
+      ) {
+        toastManager.add(
+          stackedThreadToast({
+            type: "warning",
+            title: m(msg("Attachments and context are not supported here")),
+            description: m(msg("Remove attachments, replies, or annotations, then send again.")),
+          }),
+        );
+        return;
+      }
+      const trimmed = promptAtSend.trim();
+      if (trimmed.length === 0) return;
+      sendInFlightRef.current = true;
+      beginLocalDispatch({ submissionIntent });
+      const outcome = await settlePromise(() =>
+        onSendMessage({
+          environmentId,
+          threadId: activeThread.id,
+          text: trimmed,
+        }),
+      ).finally(() => {
+        sendInFlightRef.current = false;
+        resetLocalDispatch();
+      });
+      const failure =
+        outcome._tag === "Success"
+          ? typeof outcome.value === "string" && outcome.value.length > 0
+            ? outcome.value
+            : null
+          : (thrownErrorMessage(squashAtomCommandFailure(outcome), m) ??
+            m(msg("Failed to send message.")));
+      if (failure !== null) {
+        setThreadError(activeThread.id, failure);
+        return;
+      }
+      setThreadError(activeThread.id, null);
+      if (
+        useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.prompt ===
+        promptAtSend
+      ) {
+        setComposerDraftPrompt(composerDraftTarget, "");
+      }
+      if (
+        currentRouteThreadKeyRef.current === routeThreadKey &&
+        promptRef.current === promptAtSend
+      ) {
+        writeToEditor("");
+      }
       return;
     }
     if (

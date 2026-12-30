@@ -110,6 +110,7 @@ export function ComposerControlsBar(props: {
   modelPickerOpen: boolean;
   onModelPickerOpenChange: (open: boolean) => void;
   modelPickerIconClassName: string | undefined;
+  hideModelPicker?: boolean | undefined;
   getModelDisabledReason: ChatComposerProps["getModelDisabledReason"];
 }) {
   const {
@@ -156,6 +157,7 @@ export function ComposerControlsBar(props: {
     modelPickerOpen,
     onModelPickerOpenChange,
     modelPickerIconClassName,
+    hideModelPicker = false,
     getModelDisabledReason,
   } = props;
   const highPrivilege = isHighPrivilegeMode(compatibleRuntimeMode);
@@ -342,8 +344,8 @@ export function ComposerControlsBar(props: {
     </ComposerControl>
   ) : (
     <>
-      {composerModelPicker}
-      {composerControlsCollapsed ? null : (
+      {hideModelPicker ? null : composerModelPicker}
+      {composerControlsCollapsed || hideModelPicker ? null : (
         <ComposerSubagentModelPicker
           environmentId={environmentId}
           projectId={props.projectId}
