@@ -43,6 +43,7 @@ function openUrl(url: string) {
 
 function CardAction(props: {
   readonly onBackdrop: boolean;
+  readonly emphasis: "primary" | "secondary";
   readonly onClick: () => void;
   readonly disabled?: boolean;
   readonly testId?: string;
@@ -53,7 +54,7 @@ function CardAction(props: {
       <Button
         type="button"
         size="compact"
-        variant="outline"
+        variant={props.emphasis === "primary" ? "outline" : "ghost"}
         disabled={props.disabled}
         data-testid={props.testId}
         onClick={props.onClick}
@@ -68,7 +69,46 @@ function CardAction(props: {
       disabled={props.disabled}
       data-testid={props.testId}
       onClick={props.onClick}
-      className="inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md bg-white/10 px-2 font-medium text-white text-xs outline-hidden ring-1 ring-white/25 ring-inset hover:bg-white/20 focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:text-white/70 [&_svg]:size-3.5 [&_svg]:shrink-0"
+      className={cn(
+        "inline-flex h-7 min-w-0 cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 font-medium text-xs outline-hidden ring-1 ring-inset transition-colors focus-visible:ring-2 focus-visible:ring-white disabled:cursor-not-allowed disabled:text-white/70 [&_svg]:size-3.5 [&_svg]:shrink-0",
+        props.emphasis === "primary"
+          ? "bg-white/18 text-white ring-white/30 hover:bg-white/26"
+          : "bg-white/8 text-white/90 ring-white/15 hover:bg-white/16 hover:text-white",
+      )}
+    >
+      {props.children}
+    </button>
+  );
+}
+
+function ReportErrorAction(props: {
+  readonly onBackdrop: boolean;
+  readonly disabled: boolean;
+  readonly onClick: () => void;
+  readonly children: ReactNode;
+}) {
+  if (!props.onBackdrop) {
+    return (
+      <Button
+        type="button"
+        size="micro"
+        variant="ghost-muted"
+        className="w-full justify-start"
+        disabled={props.disabled}
+        data-testid="sidebar-report-github-button"
+        onClick={props.onClick}
+      >
+        {props.children}
+      </Button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      disabled={props.disabled}
+      data-testid="sidebar-report-github-button"
+      onClick={props.onClick}
+      className="inline-flex h-5 min-w-0 cursor-pointer items-center gap-1.5 rounded-sm px-1.5 font-medium text-2xs text-white/85 outline-hidden transition-colors hover:bg-white/12 hover:text-white focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-white disabled:cursor-not-allowed disabled:text-white/60 [&_svg]:size-3 [&_svg]:shrink-0"
     >
       {props.children}
     </button>
@@ -140,20 +180,27 @@ export function SidebarFunctionCardView(props: {
       aria-label={gt`Quick actions`}
       data-testid="sidebar-function-card"
       className={cn(
-        "relative z-10 mx-2 flex shrink-0 flex-col gap-1.5 rounded-lg p-2 ring-1 ring-inset group-data-[collapsible=icon]:hidden",
-        onBackdrop ? "bg-black/75 ring-white/20" : "ring-sidebar-border",
+        "relative z-10 mx-2 mb-1.5 flex shrink-0 flex-col gap-1 group-data-[collapsible=icon]:hidden",
+        onBackdrop && "rounded-lg bg-black/72 p-1.5 ring-1 ring-white/15 ring-inset",
       )}
     >
       {props.onAddBot === null && props.onNewRoom === null ? null : (
-        <div className="grid auto-cols-fr grid-flow-col gap-1.5">
+        <div
+          className={cn(
+            "grid auto-cols-fr grid-flow-col gap-1",
+            !onBackdrop &&
+              "rounded-lg bg-sidebar-control-surface/75 p-0.5 ring-1 ring-sidebar-border/70 ring-inset dark:bg-sidebar-control-surface/55",
+          )}
+        >
           {props.onAddBot === null ? null : (
             <CardAction
               onBackdrop={onBackdrop}
+              emphasis="primary"
               testId="sidebar-add-bot-button"
               onClick={props.onAddBot}
             >
               <PlusIcon aria-hidden="true" />
-              <span className="truncate">
+              <span className="truncate leading-none">
                 <T>Add bot</T>
               </span>
             </CardAction>
@@ -161,29 +208,25 @@ export function SidebarFunctionCardView(props: {
           {props.onNewRoom === null ? null : (
             <CardAction
               onBackdrop={onBackdrop}
+              emphasis={props.onAddBot === null ? "primary" : "secondary"}
               testId="sidebar-new-room-button"
               onClick={props.onNewRoom}
             >
               <MessagesSquareIcon aria-hidden="true" />
-              <span className="truncate">
+              <span className="truncate leading-none">
                 <T>New room</T>
               </span>
             </CardAction>
           )}
         </div>
       )}
-      <CardAction
-        onBackdrop={onBackdrop}
-        disabled={isReporting}
-        testId="sidebar-report-github-button"
-        onClick={upload}
-      >
-        <BugIcon />
-        <span className="truncate">
+      <ReportErrorAction onBackdrop={onBackdrop} disabled={isReporting} onClick={upload}>
+        <BugIcon aria-hidden="true" />
+        <span className="min-w-0 flex-1 truncate text-start leading-none">
           {isReporting ? <T>Collecting & uploading…</T> : <T>Report error to GitHub</T>}
         </span>
-        <ExternalLinkIcon />
-      </CardAction>
+        <ExternalLinkIcon aria-hidden="true" className="opacity-65" />
+      </ReportErrorAction>
     </div>
   );
 }

@@ -85,6 +85,7 @@ function makeItem(number: number, overrides: Partial<WorkbenchItem> = {}): Workb
 
 function SidebarHarness(props: {
   readonly rows: readonly WorkbenchSidebarRowModel[];
+  readonly loading?: boolean;
   readonly botsFailed?: boolean;
   readonly onOpenRow: (row: WorkbenchSidebarRowModel) => void;
 }) {
@@ -104,6 +105,7 @@ function SidebarHarness(props: {
       onSearchQueryChange={setSearchQuery}
       filter={filter}
       onFilterChange={setFilter}
+      loading={props.loading}
       botsFailed={props.botsFailed}
       onOpenRow={props.onOpenRow}
       now={NOW}
@@ -141,7 +143,7 @@ describe("Orca bot-workbench UI", () => {
         name: "Alpha Reviewer",
         avatar: null,
         status: "attention",
-        needsYouCount: 1,
+        needsYouCount: 2,
         unread: true,
         previewLine: "Waiting for approval",
         ageAt: NOW - 120_000,
@@ -162,6 +164,18 @@ describe("Orca bot-workbench UI", () => {
         previewLine: "Running integration suite",
         ageAt: NOW - 300_000,
       },
+      {
+        key: "bot:gamma",
+        kind: "bot",
+        id: "gamma",
+        name: "Gamma Notes",
+        avatar: null,
+        status: "idle",
+        needsYouCount: 0,
+        unread: true,
+        previewLine: "Finished summary",
+        ageAt: NOW - 600_000,
+      },
     ];
 
     await using screen = await render(<SidebarHarness rows={rows} onOpenRow={onOpenRow} />);
@@ -169,6 +183,23 @@ describe("Orca bot-workbench UI", () => {
     await expect.element(screen.getByText("Alpha Reviewer")).toBeVisible();
     await expect.element(screen.getByText("Release Crew")).toBeVisible();
     await expect.element(screen.getByTestId("orca-group-faces")).toBeVisible();
+
+    const alphaRow = screen.container.querySelector<HTMLElement>(
+      '[data-testid="orca-sidebar-row-bot:alpha"]',
+    )!;
+    expect(alphaRow.dataset.botActive).toBe("true");
+    expect(alphaRow.querySelector("[data-bot-needs-you-badge]")?.textContent).toBe("2");
+    expect(alphaRow.querySelector("[data-bot-avatar-badge='attention']")).not.toBeNull();
+
+    const groupRow = screen.container.querySelector<HTMLElement>(
+      '[data-testid="orca-sidebar-row-group:room1"]',
+    )!;
+    expect(groupRow.querySelector("[data-bot-working-dot]")).not.toBeNull();
+
+    const gammaRow = screen.container.querySelector<HTMLElement>(
+      '[data-testid="orca-sidebar-row-bot:gamma"]',
+    )!;
+    expect(gammaRow.querySelector("[data-bot-unread-dot]")).not.toBeNull();
 
     await userEvent.click(screen.getByRole("button", { name: "Search bots and groups" }));
     await userEvent.type(screen.getByRole("searchbox"), "Release");
@@ -184,6 +215,13 @@ describe("Orca bot-workbench UI", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Open group Release Crew" }));
     expect(onOpenRow).toHaveBeenCalledWith(rows[1]);
+
+    // Loading state renders calm static placeholders instead of an empty message.
+    await using loadingScreen = await render(
+      <SidebarHarness rows={[]} loading onOpenRow={onOpenRow} />,
+    );
+    await expect.element(loadingScreen.getByTestId("orca-bots-sidebar-loading")).toBeVisible();
+    expect(loadingScreen.getByText("No bots or groups yet").elements()).toHaveLength(0);
 
     // Single-side botsFailed surfaces an error alert instead of "No bots or groups yet".
     await using errScreen = await render(

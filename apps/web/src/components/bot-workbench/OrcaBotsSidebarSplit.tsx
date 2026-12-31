@@ -216,7 +216,8 @@ export function OrcaBotsSidebarSplit(props: {
       ref={containerRef}
       data-sidebar-bots-split=""
       className={cn(
-        "relative z-10 flex min-h-12 shrink-0 flex-col border-b border-sidebar-section-divider pb-1.5 group-data-[collapsible=icon]:border-b-0 group-data-[collapsible=icon]:pb-0",
+        "relative z-10 flex shrink-0 flex-col border-b border-sidebar-border/75 group-data-[collapsible=icon]:border-b-0 group-data-[collapsible=icon]:pb-0",
+        props.collapsed ? "min-h-0 pb-1" : "min-h-12 pb-1.5",
         clampedHeight === null && maxAvailableHeight === null && !props.collapsed && "max-h-[40%]",
       )}
       style={splitStyle}
@@ -230,14 +231,29 @@ export function OrcaBotsSidebarSplit(props: {
           aria-valuenow={clampedHeight ?? SIDEBAR_BOTS_MIN_HEIGHT}
           aria-label={gt`Resize bots and projects`}
           data-sidebar-bots-resize-handle=""
-          className={cn(
-            "group absolute inset-x-0 -bottom-1 z-10 h-2 cursor-row-resize outline-none focus-visible:bg-ring/10 group-data-[collapsible=icon]:hidden",
-            isResizing && "bg-ring/10",
-          )}
+          className="group absolute inset-x-0 -bottom-1.5 z-10 flex h-3 cursor-row-resize items-center justify-center outline-none group-data-[collapsible=icon]:hidden"
           onMouseDown={handleMouseDown}
           onKeyDown={handleKeyDown}
         >
-          <div className="absolute inset-x-0 bottom-0.75 h-px bg-transparent transition-colors group-hover:bg-ring/60 group-active:bg-ring group-focus-visible:bg-ring" />
+          <span
+            aria-hidden="true"
+            className={cn(
+              "pointer-events-none absolute inset-x-2 top-1/2 h-px -translate-y-1/2 transition-colors duration-150",
+              isResizing
+                ? "bg-ring/55"
+                : "bg-transparent group-hover:bg-ring/35 group-focus-visible:bg-ring/55",
+            )}
+          />
+          <span
+            aria-hidden="true"
+            data-sidebar-bots-resize-pill=""
+            className={cn(
+              "pointer-events-none relative h-1 rounded-full transition-[opacity,width,background-color] duration-150",
+              isResizing
+                ? "w-10 bg-ring opacity-100"
+                : "w-8 bg-sidebar-muted-foreground/45 opacity-0 group-hover:opacity-100 group-focus-visible:bg-ring group-focus-visible:opacity-100",
+            )}
+          />
         </div>
       )}
     </div>

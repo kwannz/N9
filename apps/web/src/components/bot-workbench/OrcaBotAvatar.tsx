@@ -43,6 +43,17 @@ function isImageAvatarUrl(avatar: string | null | undefined): boolean {
   );
 }
 
+/** Cuts a transparent notch from the avatar's bottom-right corner so any row surface (default, hover, active) shows through. */
+export function botAvatarCornerCutoutStyle(hasBadge: boolean): CSSProperties | undefined {
+  if (!hasBadge) return undefined;
+  const mask =
+    "radial-gradient(circle at calc(100% - 3px) calc(100% - 3px), transparent 6px, #000 6.5px)";
+  return {
+    maskImage: mask,
+    WebkitMaskImage: mask,
+  };
+}
+
 export function OrcaBotAvatar(props: {
   readonly id: string;
   readonly name: string;
@@ -59,10 +70,8 @@ export function OrcaBotAvatar(props: {
   return (
     <span
       className={cn(
-        "relative inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-md font-semibold text-xs select-none",
-        isImage
-          ? "bg-muted"
-          : cn("border border-border/60", botAvatarToneClass(props.id || props.name)),
+        "relative inline-flex size-8 shrink-0 items-center justify-center overflow-hidden rounded-lg font-semibold text-xs tracking-tight ring-1 ring-inset ring-foreground/8 select-none dark:ring-white/10",
+        isImage ? "bg-muted" : botAvatarToneClass(props.id || props.name),
         props.className,
       )}
       style={props.style}
@@ -91,6 +100,8 @@ interface FaceSlot {
   readonly fontSize: number;
 }
 
+const GROUP_FACE_GAP_PX = 1.5;
+
 const GROUP_LAYOUTS: Record<1 | 2 | 3, readonly FaceSlot[]> = {
   1: [{ x: 2, y: 2, size: 28, fontSize: 12 }],
   2: [
@@ -98,11 +109,36 @@ const GROUP_LAYOUTS: Record<1 | 2 | 3, readonly FaceSlot[]> = {
     { x: 12, y: 11, size: 20, fontSize: 10 },
   ],
   3: [
-    { x: 6, y: 0, size: 17, fontSize: 9 },
+    { x: 7, y: 0, size: 17, fontSize: 9 },
     { x: 0, y: 14, size: 17, fontSize: 9 },
     { x: 15, y: 14, size: 17, fontSize: 9 },
   ],
 };
+
+function groupFaceOverlapMask(
+  self: { readonly x: number; readonly y: number },
+  above: readonly { readonly x: number; readonly y: number; readonly size: number }[],
+  gap: number,
+): CSSProperties {
+  if (above.length === 0) return {};
+  const cuts = above.map((other) => {
+    const r = other.size / 2 + gap;
+    const cx = other.x + other.size / 2 - self.x;
+    const cy = other.y + other.size / 2 - self.y;
+    return `radial-gradient(circle at ${cx}px ${cy}px, transparent ${r}px, #000 ${r + 0.5}px)`;
+  });
+  const maskImage = cuts.join(", ");
+  return {
+    maskImage,
+    WebkitMaskImage: maskImage,
+    ...(cuts.length > 1
+      ? {
+          maskComposite: "intersect" as const,
+          WebkitMaskComposite: "source-in" as const,
+        }
+      : {}),
+  };
+}
 
 export function OrcaGroupFaces(props: {
   readonly members: readonly WorkbenchSidebarMemberFace[];
@@ -113,13 +149,12 @@ export function OrcaGroupFaces(props: {
 }) {
   const slot = props.slot ?? 32;
   const scale = slot / 32;
-  const ringClass = props.ringClassName ?? "ring-sidebar";
   if (props.members.length === 0) {
     return (
       <OrcaBotAvatar
         id={props.fallbackName}
         name={props.fallbackName}
-        className={cn("rounded-full", props.className)}
+        className={cn("rounded-lg", props.className)}
         style={{ width: slot, height: slot }}
       />
     );
@@ -127,7 +162,13 @@ export function OrcaGroupFaces(props: {
   const hasOverflow = props.members.length > 3;
   const visibleMembers = hasOverflow ? props.members.slice(0, 2) : props.members.slice(0, 3);
   const count = (visibleMembers.length + (hasOverflow ? 1 : 0)) as 1 | 2 | 3;
-  const layout = GROUP_LAYOUTS[count];
+  const scaledLayout = GROUP_LAYOUTS[count].map((box) => ({
+    x: box.x * scale,
+    y: box.y * scale,
+    size: box.size * scale,
+    fontSize: Math.max(8, Math.round(box.fontSize * scale)),
+  }));
+  const gap = GROUP_FACE_GAP_PX * scale;
 
   return (
     <span
@@ -137,36 +178,35 @@ export function OrcaGroupFaces(props: {
       aria-hidden="true"
     >
       {visibleMembers.map((member, index) => {
-        const box = layout[index]!;
+        const box = scaledLayout[index]!;
+        const overlapMask = groupFaceOverlapMask(box, scaledLayout.slice(index + 1), gap);
         return (
           <OrcaBotAvatar
             key={member.id}
             id={member.id}
             name={member.name}
             avatar={member.avatar}
-            className={cn("absolute rounded-full ring-2", ringClass)}
+            className="absolute rounded-full ring-1 ring-inset ring-foreground/10 dark:ring-white/12"
             style={{
-              left: box.x * scale,
-              top: box.y * scale,
-              width: box.size * scale,
-              height: box.size * scale,
-              fontSize: Math.max(8, Math.round(box.fontSize * scale)),
+              left: box.x,
+              top: box.y,
+              width: box.size,
+              height: box.size,
+              fontSize: box.fontSize,
+              ...overlapMask,
             }}
           />
         );
       })}
       {hasOverflow ? (
         <span
-          className={cn(
-            "absolute inline-flex items-center justify-center rounded-full border border-border/60 bg-muted font-medium text-muted-foreground ring-2 select-none",
-            ringClass,
-          )}
+          className="absolute inline-flex items-center justify-center rounded-full bg-muted font-medium text-muted-foreground ring-1 ring-inset ring-foreground/10 select-none dark:ring-white/12"
           style={{
-            left: layout[2]!.x * scale,
-            top: layout[2]!.y * scale,
-            width: layout[2]!.size * scale,
-            height: layout[2]!.size * scale,
-            fontSize: Math.max(8, Math.round(layout[2]!.fontSize * scale)),
+            left: scaledLayout[2]!.x,
+            top: scaledLayout[2]!.y,
+            width: scaledLayout[2]!.size,
+            height: scaledLayout[2]!.size,
+            fontSize: scaledLayout[2]!.fontSize,
           }}
         >
           +{props.members.length - 2}

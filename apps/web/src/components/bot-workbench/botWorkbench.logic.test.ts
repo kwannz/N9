@@ -19,7 +19,7 @@ import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
-import { botAvatarToneClass } from "./OrcaBotAvatar";
+import { botAvatarCornerCutoutStyle, botAvatarToneClass } from "./OrcaBotAvatar";
 import { clampSidebarBotsHeight, computeMaxSidebarBotsHeight } from "./OrcaBotsSidebarSplit";
 import {
   collectBotAgentDirectories,
@@ -442,6 +442,8 @@ describe("bot-workbench pure logic", () => {
     expect(formatShortRelativeAge(NOW - 3 * 3600_000, NOW)).toBe("3h");
     expect(formatShortRelativeAge(NOW - 4 * DAY_MS, NOW)).toBe("4d");
     expect(botAvatarToneClass("bot:alpha")).toBe(botAvatarToneClass("bot:alpha"));
+    expect(botAvatarCornerCutoutStyle(false)).toBeUndefined();
+    expect(botAvatarCornerCutoutStyle(true)?.maskImage).toContain("radial-gradient");
   });
 
   it("deduplicates threads with pendingRuntimeRequest and respects dismissedProposals", () => {

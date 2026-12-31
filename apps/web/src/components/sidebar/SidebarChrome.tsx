@@ -2,7 +2,7 @@ import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } fr
 import type { ReactNode } from "react";
 import { useGT } from "gt-react";
 import { memo } from "react";
-import { Link, useNavigate } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 
 import { useAtomValue } from "@effect/atom-react";
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
@@ -218,18 +218,22 @@ function SidebarBrandMark({ onBackdrop }: { onBackdrop: boolean }) {
 function SidebarUtilityItem({
   icon,
   label,
+  isActive = false,
   onClick,
 }: {
   icon: ReactNode;
   label: string;
+  isActive?: boolean;
   onClick: () => void;
 }) {
   return (
     <SidebarMenuItem className="shrink-0">
       <SharedTooltipTrigger
         render={
-          <SidebarMenuButton aria-label={label} onClick={onClick} size="icon">
-            {icon}
+          <SidebarMenuButton aria-label={label} isActive={isActive} onClick={onClick} size="icon">
+            <span className="inline-flex items-center justify-center text-sidebar-muted-foreground transition-colors group-hover/menu-item:text-sidebar-foreground group-has-[[data-active=true]]/menu-item:text-sidebar-foreground [&>svg]:size-4">
+              {icon}
+            </span>
           </SidebarMenuButton>
         }
         label={label}
@@ -240,6 +244,7 @@ function SidebarUtilityItem({
 
 const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const navigate = useNavigate();
+  const pathname = useLocation({ select: (location) => location.pathname });
   const gt = useGT();
   const { isMobile, setOpenMobile } = useSidebarMobile();
   const pullRequestsSupported = usePullRequestsSupported();
@@ -274,15 +279,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   };
 
   return (
-    <SidebarMenu className="flex-row items-center">
+    <SidebarMenu className="flex-row items-center group-data-[collapsible=icon]:flex-col">
       <SidebarUtilityItem
         icon={<SettingsIcon />}
+        isActive={pathname === "/settings" || pathname.startsWith("/settings/")}
         label={gt`Settings`}
         onClick={handleSettingsClick}
       />
       {pullRequestsSupported && !hiddenEntries.includes("pullRequests") ? (
         <SidebarUtilityItem
           icon={<PullRequestGlyph.pullRequest />}
+          isActive={pathname === "/pull-requests" || pathname.startsWith("/pull-requests/")}
           label={gt`Pull requests`}
           onClick={handlePullRequestsClick}
         />
@@ -290,6 +297,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       {issuesSupported && !hiddenEntries.includes("issues") ? (
         <SidebarUtilityItem
           icon={<IssueGlyph.issue />}
+          isActive={pathname === "/issues" || pathname.startsWith("/issues/")}
           label={gt({ context: "sidebar link to the list of issues" })`Issues`}
           onClick={handleIssuesClick}
         />
@@ -297,6 +305,7 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
       {!hiddenEntries.includes("usage") ? (
         <SidebarUtilityItem
           icon={<ChartNoAxesColumnIcon />}
+          isActive={pathname === "/usage" || pathname.startsWith("/usage/")}
           label={gt`Usage`}
           onClick={handleUsageClick}
         />
@@ -310,15 +319,17 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
 
 export const SidebarChromeFooter = memo(function SidebarChromeFooter() {
   return (
-    <SidebarFooter>
-      {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
-      <div className="-mb-1 flex flex-col gap-2 empty:hidden">
-        <SidebarHostPressureWarning />
-        <SidebarProviderUpdatePill />
-        <SidebarUpdateArchitectureWarning />
-      </div>
-      <SidebarUtilityMenu />
-      <SidebarGatewayAccount />
-    </SidebarFooter>
+    <div className="shrink-0 border-t border-sidebar-border/75 pt-0.5">
+      <SidebarFooter>
+        {/* Half the footer's gap: the icon buttons below already have space above their icons. */}
+        <div className="-mb-1 flex flex-col gap-2 empty:hidden">
+          <SidebarHostPressureWarning />
+          <SidebarProviderUpdatePill />
+          <SidebarUpdateArchitectureWarning />
+        </div>
+        <SidebarUtilityMenu />
+        <SidebarGatewayAccount />
+      </SidebarFooter>
+    </div>
   );
 });

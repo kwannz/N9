@@ -8,7 +8,6 @@ import {
   ArchiveIcon,
   BotIcon,
   ChevronDownIcon,
-  ChevronRightIcon,
   LayoutTemplateIcon,
   ListFilterIcon,
   MessageSquareIcon,
@@ -35,7 +34,6 @@ import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { safeDecodeURIComponent } from "../sidebar/sidebarBotCards.logic";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
 import {
   Menu,
   MenuCheckboxItem,
@@ -46,8 +44,8 @@ import {
 } from "../ui/menu";
 import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "../ui/preview-card";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { useSidebarMobile } from "../ui/sidebar";
-import { OrcaBotAvatar, OrcaGroupFaces } from "./OrcaBotAvatar";
+import { SidebarInput, useSidebarMobile } from "../ui/sidebar";
+import { botAvatarCornerCutoutStyle, OrcaBotAvatar, OrcaGroupFaces } from "./OrcaBotAvatar";
 import { OrcaBotsSidebarSplit } from "./OrcaBotsSidebarSplit";
 import {
   formatShortRelativeAge,
@@ -70,7 +68,7 @@ type SidebarRowFilter = "all" | "bots" | "groups" | "attention";
 
 function statusCornerClass(status: WorkbenchSidebarRowStatus): string | null {
   if (status === "attention") return "bg-agent-question";
-  if (status === "paused") return "bg-muted-foreground/50";
+  if (status === "paused") return "bg-sidebar-muted-foreground/65";
   return null;
 }
 
@@ -100,15 +98,18 @@ function OrcaBotsSidebarRowView(props: {
   const age = formatShortRelativeAge(row.ageAt, props.now, m);
   const cornerClass = statusCornerClass(row.status);
   const statusText = statusBadgeLabel(row.status, gt);
+  const avatarCutoutStyle = botAvatarCornerCutoutStyle(cornerClass !== null);
+  const formattedNeedsYou = row.needsYouCount > 99 ? "99+" : String(row.needsYouCount);
 
   return (
     <div
       data-testid={`orca-sidebar-row-${row.key}`}
       data-bot-status={row.status}
+      data-bot-active={props.isActive ? "true" : undefined}
       className={cn(
-        "group/bot-row relative flex min-w-0 items-center rounded-lg py-1.25 pr-1 pl-1.25 transition-colors",
+        "group/bot-row relative flex min-w-0 items-center rounded-lg transition-colors duration-150",
         props.isActive
-          ? "bg-sidebar-row-active text-sidebar-foreground"
+          ? "bg-sidebar-row-active text-sidebar-foreground ring-1 ring-sidebar-border/80 ring-inset light:shadow-2xs dark:ring-sidebar-border"
           : "text-sidebar-foreground hover:bg-sidebar-row-hover",
         row.status === "paused" && "opacity-65",
       )}
@@ -118,6 +119,12 @@ function OrcaBotsSidebarRowView(props: {
         props.onMenuOpenChange(true);
       }}
     >
+      {props.isActive ? (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-y-2 left-0.5 w-0.5 rounded-full bg-primary group-data-[collapsible=icon]:hidden"
+        />
+      ) : null}
       <PreviewCard>
         <PreviewCardTrigger
           render={
@@ -129,59 +136,89 @@ function OrcaBotsSidebarRowView(props: {
                   : gt`Open group ${{ name: row.name }}`
               }
               aria-current={props.isActive ? "page" : undefined}
-              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md text-start outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+              className="flex min-w-0 flex-1 cursor-pointer items-center gap-2.5 rounded-lg px-2 py-1.5 text-start outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-0"
               onClick={() => props.onOpen(row)}
             />
           }
         >
           <span className="relative flex shrink-0">
-            {row.kind === "group" ? (
-              <OrcaGroupFaces
-                members={row.memberAvatars ?? []}
-                fallbackName={row.name}
-                slot={32}
-                ringClassName="ring-sidebar"
-              />
-            ) : (
-              <OrcaBotAvatar id={row.id} name={row.name} avatar={row.avatar} />
-            )}
+            <span className="flex" style={avatarCutoutStyle}>
+              {row.kind === "group" ? (
+                <OrcaGroupFaces
+                  members={row.memberAvatars ?? []}
+                  fallbackName={row.name}
+                  slot={32}
+                />
+              ) : (
+                <OrcaBotAvatar id={row.id} name={row.name} avatar={row.avatar} />
+              )}
+            </span>
             {cornerClass === null ? null : (
               <span
                 aria-hidden="true"
-                className={cn(
-                  "absolute -right-0.5 -bottom-0.5 size-2.5 rounded-full ring-2 ring-sidebar",
-                  cornerClass,
-                )}
-              />
+                data-bot-avatar-badge={row.status}
+                className="pointer-events-none absolute right-0.75 bottom-0.75 flex size-0 items-center justify-center"
+              >
+                <span className={cn("size-2 shrink-0 rounded-full", cornerClass)} />
+              </span>
             )}
           </span>
-          <span className="flex min-w-0 flex-1 flex-col group-data-[collapsible=icon]:hidden">
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5 group-data-[collapsible=icon]:hidden">
             <span className="flex min-w-0 items-center gap-1.5">
               <span
                 data-testid="sidebar-bot-name"
                 className={cn(
-                  "min-w-0 flex-1 truncate text-sm leading-5",
-                  row.unread
+                  "min-w-0 flex-1 truncate text-sm leading-5 tracking-tight",
+                  row.unread || props.isActive
                     ? "font-semibold text-sidebar-foreground"
-                    : "font-medium text-sidebar-foreground/85",
+                    : "font-medium text-sidebar-foreground/90",
                 )}
               >
                 {row.name}
               </span>
-              {row.status === "working" ? (
-                <span
-                  aria-label={gt`Working`}
-                  className="size-2 shrink-0 rounded-full bg-agent-working"
-                />
-              ) : null}
               {age === null ? null : (
-                <span className="shrink-0 text-3xs leading-none text-sidebar-muted-foreground tabular-nums">
+                <span
+                  className={cn(
+                    "shrink-0 text-3xs leading-none text-sidebar-muted-foreground/80 tabular-nums transition-opacity duration-150",
+                    props.menuOpen
+                      ? "opacity-0"
+                      : "group-hover/bot-row:opacity-0 group-focus-within/bot-row:opacity-0",
+                  )}
+                >
                   {age}
                 </span>
               )}
             </span>
-            <span className="truncate text-xs leading-4 text-sidebar-muted-foreground">
-              {row.previewLine.length > 0 ? row.previewLine : statusText}
+            <span className="flex min-w-0 items-center gap-1.5">
+              <span
+                className={cn(
+                  "min-w-0 flex-1 truncate text-xs leading-4",
+                  row.unread ? "text-sidebar-foreground/75" : "text-sidebar-muted-foreground/85",
+                )}
+              >
+                {row.previewLine.length > 0 ? row.previewLine : statusText}
+              </span>
+              {row.needsYouCount > 0 ? (
+                <span
+                  data-bot-needs-you-badge=""
+                  aria-label={gt`${{ count: row.needsYouCount }} need you`}
+                  className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-agent-question/15 px-1.5 font-semibold text-3xs leading-none text-agent-question-text ring-1 ring-agent-question/30 ring-inset tabular-nums"
+                >
+                  {formattedNeedsYou}
+                </span>
+              ) : row.status === "working" ? (
+                <span
+                  data-bot-working-dot=""
+                  aria-label={gt`Working`}
+                  className="size-2 shrink-0 rounded-full bg-agent-working"
+                />
+              ) : row.unread ? (
+                <span
+                  data-bot-unread-dot=""
+                  aria-hidden="true"
+                  className="size-2 shrink-0 rounded-full bg-info"
+                />
+              ) : null}
             </span>
           </span>
         </PreviewCardTrigger>
@@ -193,7 +230,6 @@ function OrcaBotsSidebarRowView(props: {
                   members={row.memberAvatars ?? []}
                   fallbackName={row.name}
                   slot={32}
-                  ringClassName="ring-popover"
                 />
               ) : (
                 <OrcaBotAvatar id={row.id} name={row.name} avatar={row.avatar} />
@@ -220,8 +256,10 @@ function OrcaBotsSidebarRowView(props: {
           aria-label={gt`More actions for ${{ name: row.name }}`}
           title={gt`More actions for ${{ name: row.name }}`}
           className={cn(
-            "ml-0.5 flex size-6 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-hidden ring-ring transition-opacity hover:bg-sidebar-row-hover hover:text-sidebar-foreground focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset group-data-[collapsible=icon]:hidden",
-            props.menuOpen ? "opacity-100" : "opacity-0 group-hover/bot-row:opacity-100",
+            "absolute top-1.5 right-1.5 flex size-5 shrink-0 cursor-pointer items-center justify-center rounded-md text-sidebar-muted-foreground outline-hidden ring-ring transition-opacity duration-150 hover:bg-sidebar-control-surface hover:text-sidebar-foreground focus-visible:pointer-events-auto focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-inset group-data-[collapsible=icon]:hidden",
+            props.menuOpen
+              ? "pointer-events-auto bg-sidebar-control-surface text-sidebar-foreground opacity-100"
+              : "pointer-events-none opacity-0 group-focus-within/bot-row:pointer-events-auto group-focus-within/bot-row:opacity-100 group-hover/bot-row:pointer-events-auto group-hover/bot-row:opacity-100",
           )}
         >
           <MoreHorizontalIcon className="size-3.5" aria-hidden="true" />
@@ -274,6 +312,26 @@ function OrcaBotsSidebarRowView(props: {
   );
 }
 
+function OrcaBotsSidebarLoadingRows() {
+  return (
+    <div
+      data-testid="orca-bots-sidebar-loading"
+      aria-busy="true"
+      className="flex flex-col gap-0.5 group-data-[collapsible=icon]:hidden"
+    >
+      {[0, 1].map((index) => (
+        <div key={index} className="flex items-center gap-2.5 rounded-lg px-2 py-1.5">
+          <span className="size-8 shrink-0 rounded-lg bg-sidebar-control-surface/80" />
+          <span className="flex min-w-0 flex-1 flex-col gap-1.5">
+            <span className="h-3 w-24 rounded-sm bg-sidebar-control-surface/80" />
+            <span className="h-2.5 w-36 rounded-sm bg-sidebar-control-surface/55" />
+          </span>
+        </div>
+      ))}
+    </div>
+  );
+}
+
 export function OrcaBotsSidebarSectionView(props: {
   readonly rows: readonly WorkbenchSidebarRowModel[];
   readonly expanded: boolean;
@@ -297,6 +355,7 @@ export function OrcaBotsSidebarSectionView(props: {
   readonly canArchiveGroup?: boolean | undefined;
   readonly canDeleteBot?: boolean | undefined;
   readonly canDeleteGroup?: boolean | undefined;
+  readonly loading?: boolean | undefined;
   readonly botsFailed?: boolean | undefined;
   readonly roomsFailed?: boolean | undefined;
   readonly failed?: boolean | undefined;
@@ -324,18 +383,19 @@ export function OrcaBotsSidebarSectionView(props: {
   const anyFailed =
     props.failed === true || props.botsFailed === true || props.roomsFailed === true;
   const searchVisible = props.expanded && props.searchOpen;
+  const isLoading = props.loading === true;
 
   return (
     <section
       aria-label={gt`Bots`}
       data-testid="orca-bots-sidebar-section"
-      className="mx-2 mt-1 flex min-h-0 flex-1 flex-col"
+      className="flex min-h-0 flex-1 flex-col pt-0.5"
     >
-      <div className="flex h-7 shrink-0 items-center gap-1 px-1 group-data-[collapsible=icon]:hidden">
+      <div className="group/bots-header flex h-7 shrink-0 items-center justify-between gap-1 px-(--sidebar-content-inset) group-data-[collapsible=icon]:hidden">
         <button
           type="button"
           aria-expanded={props.expanded}
-          className="flex min-w-0 flex-1 cursor-pointer items-center gap-1 rounded-sm py-0.5 text-start outline-hidden focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+          className="group/bots-title flex h-6 min-w-0 flex-1 cursor-pointer items-center gap-1.5 rounded-md pr-1 pl-2 text-start outline-hidden transition-colors hover:text-sidebar-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           onClick={() => {
             if (props.expanded && props.searchOpen) {
               props.onSearchOpenChange(false);
@@ -344,11 +404,11 @@ export function OrcaBotsSidebarSectionView(props: {
             props.onToggleExpanded();
           }}
         >
-          <span className="truncate font-semibold text-xs text-sidebar-muted-foreground select-none">
+          <span className="truncate font-semibold text-xs tracking-tight text-sidebar-muted-foreground transition-colors group-hover/bots-title:text-sidebar-foreground select-none">
             <T>Bots</T>
           </span>
-          {!props.expanded && props.rows.length > 0 ? (
-            <span className="shrink-0 text-xs text-sidebar-muted-foreground tabular-nums">
+          {props.rows.length > 0 ? (
+            <span className="shrink-0 font-normal text-2xs text-sidebar-muted-foreground/75 tabular-nums">
               {props.rows.length}
             </span>
           ) : null}
@@ -358,25 +418,28 @@ export function OrcaBotsSidebarSectionView(props: {
               className="size-1.5 shrink-0 rounded-full bg-agent-question"
             />
           ) : null}
-          {props.expanded ? (
-            <ChevronDownIcon
-              className="size-3 shrink-0 text-sidebar-muted-foreground"
-              aria-hidden="true"
-            />
-          ) : (
-            <ChevronRightIcon
-              className="size-3 shrink-0 text-sidebar-muted-foreground"
-              aria-hidden="true"
-            />
-          )}
+          <ChevronDownIcon
+            className={cn(
+              "size-3 shrink-0 text-sidebar-muted-foreground/70 transition-[transform,color] duration-150 group-hover/bots-title:text-sidebar-foreground",
+              !props.expanded && "-rotate-90",
+            )}
+            aria-hidden="true"
+          />
         </button>
 
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div
+          className={cn(
+            "flex shrink-0 items-center gap-0.5 transition-opacity duration-150",
+            searchVisible || hasFilter
+              ? "opacity-100"
+              : "opacity-65 hover:opacity-100 focus-within:opacity-100 group-hover/bots-header:opacity-100",
+          )}
+        >
           <SharedTooltipTrigger
             label={gt`Search bots and groups`}
             render={
               <Button
-                variant={searchVisible ? "secondary" : "ghost"}
+                variant={searchVisible ? "secondary" : "ghost-muted"}
                 size="icon-xs"
                 aria-label={gt`Search bots and groups`}
                 aria-pressed={searchVisible}
@@ -402,7 +465,7 @@ export function OrcaBotsSidebarSectionView(props: {
                 <MenuTrigger
                   render={
                     <Button
-                      variant={hasFilter ? "secondary" : "ghost"}
+                      variant={hasFilter ? "secondary" : "ghost-muted"}
                       size="icon-xs"
                       aria-label={gt`Filter bots`}
                     />
@@ -449,7 +512,11 @@ export function OrcaBotsSidebarSectionView(props: {
                 render={
                   <MenuTrigger
                     render={
-                      <Button variant="ghost" size="icon-xs" aria-label={gt`New bot or group`} />
+                      <Button
+                        variant="ghost-muted"
+                        size="icon-xs"
+                        aria-label={gt`New bot or group`}
+                      />
                     }
                   />
                 }
@@ -487,49 +554,55 @@ export function OrcaBotsSidebarSectionView(props: {
       {searchVisible ? (
         <div
           data-bot-sidebar-search={filteredRows.length <= 1 ? "single-row" : "multiple-rows"}
-          className="mb-1 flex shrink-0 items-center gap-1 px-1 group-data-[collapsible=icon]:hidden"
+          className="px-(--sidebar-content-inset) pt-0.5 pb-1.5 group-data-[collapsible=icon]:hidden"
         >
-          <Input
-            ref={searchInputRef}
-            size="compact"
-            type="search"
-            value={props.searchQuery}
-            placeholder={gt`Filter bots and groups…`}
-            aria-label={gt`Filter bots and groups`}
-            autoFocus
-            className="min-w-0 flex-1"
-            onChange={(event) => props.onSearchQueryChange(event.currentTarget.value)}
-            onKeyDown={(event) => {
-              if (event.key === "Escape") {
-                event.preventDefault();
-                props.onSearchQueryChange("");
-                props.onSearchOpenChange(false);
-              }
-            }}
-          />
-          {props.searchQuery.length > 0 ? (
-            <Button
-              variant="ghost"
-              size="icon-xs"
-              aria-label={gt`Clear search`}
-              onClick={() => props.onSearchQueryChange("")}
-            >
-              <XIcon aria-hidden="true" />
-            </Button>
-          ) : null}
+          <div className="flex h-7 items-center gap-1.5 rounded-md bg-sidebar-control-surface/75 px-2 ring-1 ring-sidebar-border/75 ring-inset transition-colors focus-within:bg-background focus-within:ring-ring/70 dark:bg-sidebar-control-surface/50 dark:focus-within:bg-sidebar-control-surface">
+            <SearchIcon
+              className="size-3.5 shrink-0 text-sidebar-muted-foreground/75"
+              aria-hidden="true"
+            />
+            <SidebarInput
+              ref={searchInputRef}
+              nativeInput
+              type="search"
+              value={props.searchQuery}
+              placeholder={gt`Filter bots and groups…`}
+              aria-label={gt`Filter bots and groups`}
+              autoFocus
+              className="min-w-0 flex-1"
+              onChange={(event) => props.onSearchQueryChange(event.currentTarget.value)}
+              onKeyDown={(event) => {
+                if (event.key === "Escape") {
+                  event.preventDefault();
+                  props.onSearchQueryChange("");
+                  props.onSearchOpenChange(false);
+                }
+              }}
+            />
+            {props.searchQuery.length > 0 ? (
+              <Button
+                variant="ghost-muted"
+                size="icon-micro"
+                aria-label={gt`Clear search`}
+                onClick={() => props.onSearchQueryChange("")}
+              >
+                <XIcon aria-hidden="true" />
+              </Button>
+            ) : null}
+          </div>
         </div>
       ) : null}
 
       <div
         className={cn(
-          "flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto",
+          "flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto px-(--sidebar-content-inset)",
           !props.expanded && "hidden group-data-[collapsible=icon]:flex",
         )}
       >
         {anyFailed && filteredRows.length > 0 ? (
           <p
             role="alert"
-            className="px-2 py-1 text-xs text-destructive group-data-[collapsible=icon]:hidden"
+            className="mb-0.5 rounded-md bg-destructive/8 px-2 py-1 text-xs text-destructive ring-1 ring-destructive/20 ring-inset group-data-[collapsible=icon]:hidden"
           >
             {props.botsFailed === true && props.roomsFailed !== true ? (
               <T>Could not load bots</T>
@@ -540,44 +613,55 @@ export function OrcaBotsSidebarSectionView(props: {
             )}
           </p>
         ) : null}
-        {filteredRows.map((row) => (
-          <OrcaBotsSidebarRowView
-            key={row.key}
-            row={row}
-            isActive={props.activeKey === row.key}
-            now={now}
-            menuOpen={openMenuKey === row.key}
-            onMenuOpenChange={(open) => setOpenMenuKey(open ? row.key : null)}
-            onOpen={props.onOpenRow}
-            onOpenSettings={row.kind === "bot" ? props.onOpenBotSettings : undefined}
-            onArchiveGroup={row.kind === "group" ? props.onArchiveGroup : undefined}
-            onDelete={props.onDeleteRow}
-            canArchive={props.canArchiveGroup}
-            canDelete={row.kind === "group" ? props.canDeleteGroup : props.canDeleteBot}
-          />
-        ))}
-        {filteredRows.length === 0 ? (
-          <p
-            role={anyFailed ? "alert" : undefined}
-            className={cn(
-              "px-2 py-1.5 text-xs group-data-[collapsible=icon]:hidden",
-              anyFailed ? "text-destructive" : "text-sidebar-muted-foreground",
-            )}
-          >
-            {anyFailed ? (
-              props.botsFailed === true && props.roomsFailed !== true ? (
+        {isLoading && filteredRows.length === 0 ? (
+          <OrcaBotsSidebarLoadingRows />
+        ) : (
+          filteredRows.map((row) => (
+            <OrcaBotsSidebarRowView
+              key={row.key}
+              row={row}
+              isActive={props.activeKey === row.key}
+              now={now}
+              menuOpen={openMenuKey === row.key}
+              onMenuOpenChange={(open) => setOpenMenuKey(open ? row.key : null)}
+              onOpen={props.onOpenRow}
+              onOpenSettings={row.kind === "bot" ? props.onOpenBotSettings : undefined}
+              onArchiveGroup={row.kind === "group" ? props.onArchiveGroup : undefined}
+              onDelete={props.onDeleteRow}
+              canArchive={props.canArchiveGroup}
+              canDelete={row.kind === "group" ? props.canDeleteGroup : props.canDeleteBot}
+            />
+          ))
+        )}
+        {!isLoading && filteredRows.length === 0 ? (
+          anyFailed ? (
+            <p
+              role="alert"
+              className="rounded-lg bg-destructive/8 px-2.5 py-2 text-xs text-destructive ring-1 ring-destructive/20 ring-inset group-data-[collapsible=icon]:hidden"
+            >
+              {props.botsFailed === true && props.roomsFailed !== true ? (
                 <T>Could not load bots</T>
               ) : props.roomsFailed === true && props.botsFailed !== true ? (
                 <T>Could not load groups</T>
               ) : (
                 <T>Could not load bots or groups</T>
-              )
-            ) : normalizedQuery.length > 0 || hasFilter ? (
-              <T>No matching bots or groups</T>
-            ) : (
-              <T>No bots or groups yet</T>
-            )}
-          </p>
+              )}
+            </p>
+          ) : normalizedQuery.length > 0 || hasFilter ? (
+            <div className="flex flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-sidebar-border/70 px-3 py-3 text-center text-xs text-sidebar-muted-foreground group-data-[collapsible=icon]:hidden">
+              <SearchIcon className="size-3.5 opacity-60" aria-hidden="true" />
+              <span>
+                <T>No matching bots or groups</T>
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 rounded-lg border border-dashed border-sidebar-border/70 bg-sidebar-control-surface/35 px-2.5 py-2 text-xs text-sidebar-muted-foreground group-data-[collapsible=icon]:hidden">
+              <BotIcon className="size-3.5 shrink-0 opacity-65" aria-hidden="true" />
+              <span>
+                <T>No bots or groups yet</T>
+              </span>
+            </div>
+          )
         ) : null}
       </div>
     </section>
@@ -628,8 +712,6 @@ function ConnectedOrcaBotsSidebar(props: { readonly environmentId: EnvironmentId
   const canDeleteGroup = useAtomValue(
     roomEnvironment.delete?.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
-
-  if (!settled) return null;
 
   const leaveMobileSidebar = () => {
     if (isMobile) setOpenMobile(false);
@@ -717,6 +799,7 @@ function ConnectedOrcaBotsSidebar(props: { readonly environmentId: EnvironmentId
           onSearchQueryChange={setSearchQuery}
           filter={filter}
           onFilterChange={setFilter}
+          loading={!settled}
           botsFailed={botsFailed}
           roomsFailed={roomsFailed}
           canCreateBot={canCreateBot}
