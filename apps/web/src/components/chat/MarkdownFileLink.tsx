@@ -352,7 +352,7 @@ export const MarkdownFileLink = memo(function MarkdownFileLink({
     canOpenInBrowser,
     canOpenInPanel,
   });
-  const chipKind = documentChipKindForFileName(iconPath) ?? "mention";
+  const chipKind = documentChipKindForFileName(iconPath) ?? "file";
   const handlePrimaryClick = (event: ReactMouseEvent<HTMLElement>) => {
     event.preventDefault();
     event.stopPropagation();

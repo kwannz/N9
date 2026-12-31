@@ -1,3 +1,5 @@
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { roomMountedFolders } from "@n9tools/client-runtime/state/rooms";
 import {
   MessageId,
   RoomId,
@@ -642,6 +644,18 @@ function ConnectedBotWorkbench(props: {
     </div>
   );
 
+  const botThread =
+    bot.standaloneThreadId === null
+      ? undefined
+      : snapshot?.threads.find((thread) => thread.id === bot.standaloneThreadId);
+  const botCwd =
+    botThread?.worktreePath ??
+    snapshot?.projects.find((project) => project.id === botThread?.projectId)?.workspaceRoot;
+  const botPanelRef =
+    bot.standaloneThreadId === null
+      ? undefined
+      : scopeThreadRef(props.environmentId, bot.standaloneThreadId);
+
   const rightPanel =
     current.mode === "settings" ? (
       <OrcaBotSettingsPanel
@@ -662,6 +676,10 @@ function ConnectedBotWorkbench(props: {
     ) : selectedItem !== null ? (
       <OrcaItemDetailPane
         item={selectedItem}
+        environmentId={props.environmentId}
+        threadRef={botPanelRef}
+        cwd={botCwd}
+        panelRoot={botCwd}
         onBack={() => updatePanel({ selectedItemUid: null })}
         onOpenLink={handleOpenLink}
       />
@@ -1093,6 +1111,22 @@ function ConnectedGroupWorkbench(props: {
     </Button>
   );
 
+  const roomPanelRef = scopeThreadRef(props.environmentId, summary.room.hostThreadId);
+  const roomWorkspaceRoots = [
+    ...new Set(
+      [
+        summary.room.projectId,
+        ...roomMountedFolders(summary.room).map((folder) => folder.projectId),
+      ]
+        .map(
+          (projectId) =>
+            snapshot?.projects.find((project) => project.id === projectId)?.workspaceRoot,
+        )
+        .filter((root): root is string => Boolean(root)),
+    ),
+  ];
+  const roomPrimaryCwd = roomWorkspaceRoots[0];
+
   const rightPanel =
     current.mode === "settings" ? (
       <OrcaGroupSettingsPanel
@@ -1113,6 +1147,11 @@ function ConnectedGroupWorkbench(props: {
       <OrcaItemDetailPane
         item={selectedItem}
         showOwner
+        environmentId={props.environmentId}
+        threadRef={roomPanelRef}
+        cwd={roomPrimaryCwd}
+        panelRoot={roomPrimaryCwd}
+        agentDirectories={() => roomWorkspaceRoots}
         onBack={() => updatePanel({ selectedItemUid: null })}
         onOpenLink={handleOpenLink}
       />

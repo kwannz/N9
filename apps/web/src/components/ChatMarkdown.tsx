@@ -282,6 +282,8 @@ interface ChatMarkdownProps {
   inline?: boolean;
   text: string;
   cwd: string | undefined;
+  /** Workspace root used by the target right panel when `threadRef` is synthetic or differs from `cwd`. */
+  panelRoot?: string | undefined;
   /** Folders the agent worked in before writing `text`, the latest first; read when a link opens. */
   agentDirectories?: (() => ReadonlyArray<string>) | undefined;
   threadRef?: ScopedThreadRef | undefined;
@@ -718,6 +720,7 @@ function useChatMarkdownState(
     text,
     inline = false,
     cwd,
+    panelRoot: explicitPanelRoot,
     agentDirectories,
     threadRef,
     pullRequestPanelRef,
@@ -1124,15 +1127,15 @@ function useChatMarkdownState(
   };
   const openFileInPanel = (fileLinkMeta: MarkdownFileLinkMeta, panelPath: string) => {
     if (!threadRef) return;
-    // The panel reads relative paths from the thread's folder. A pull request body's `cwd` is the
-    // checkout of its repository, which can be another folder.
-    const panelRoot = threadPanelRoot(threadRef);
+    // The panel reads relative paths from the thread's folder. A pull request body's `cwd` or a
+    // multi-folder room member's checkout can be another folder.
+    const panelRoot = explicitPanelRoot ?? threadPanelRoot(threadRef);
     const openAt = (path: string) =>
       useRightPanelStore
         .getState()
         .openFile(
           threadRef,
-          cwd && panelRoot !== undefined && cwd !== panelRoot
+          cwd && (panelRoot === undefined || cwd !== panelRoot)
             ? resolveWorkspaceFilePath(path, cwd)
             : path,
           fileLinkMeta.line,
@@ -2311,7 +2314,7 @@ function wordsOptions(
 ): WordsHastOptions {
   let byFlags = markdownOptions.get(extensions);
   if (!byFlags) markdownOptions.set(extensions, (byFlags = new Map()));
-  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}`;
+  const key = `${+flags.math}${+flags.breaks}${+flags.escapeHtml}${+flags.insights}${+(flags.linkRelativePaths ?? false)}`;
   let options = byFlags.get(key);
   if (!options) byFlags.set(key, (options = { ...flags, extensions }));
   return options;
@@ -2689,6 +2692,7 @@ function ChatMarkdown({
     breaks: lineBreaks,
     escapeHtml: !parseRawHtml,
     insights: renderInsights && text.includes("★ Insight"),
+    linkRelativePaths: Boolean(props.cwd) && extensions.inert !== true,
   });
   const blocks = streamingBlocks ?? [text];
   const headingPlan =

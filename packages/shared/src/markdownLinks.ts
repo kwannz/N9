@@ -74,9 +74,12 @@ const PATH_SEPARATOR_PATTERN = /[\\/]/;
 const ELIDED_PATH_SEGMENT_PATTERN = /(?:^|[\\/])(?:\.{3,}|…)(?:[\\/]|$)/;
 
 const FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]+$/;
+const ALPHA_FILE_EXTENSION_PATTERN = /\.[A-Za-z0-9_-]*[A-Za-z][A-Za-z0-9_-]*$/;
 const ANY_FILE_EXTENSION_PATTERN = /\.[^./\\]+$/;
 const VERSION_SUFFIX_PATTERN = /\d\.\d[^.]*$/;
 const NUMERIC_DOTTED_PATTERN = /^\d+(?:\.\d+)+$/;
+const DOMAIN_FIRST_SEGMENT_PATTERN =
+  /^[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.(?:com|org|net|io|dev|app|ai|co|edu|gov|gg|me|tv|xyz|cn|uk|de|jp|fr|ru|info|biz|sh|so|rs|ca|au|nl|se|ch|eu|it|es|br|in|kr|tw|hk|sg|cloud|site|online|tech|store|blog|news|page|link|wiki|local)$/i;
 
 const POSIX_FILE_ROOT_PREFIXES = [
   "/Users/",
@@ -1135,6 +1138,10 @@ const BARE_ABSOLUTE_PATH = new RegExp(
   `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})(\\/(?:(?!(?:${PATH_SEPARATOR})\\/)[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+)`,
   "gu",
 );
+const BARE_RELATIVE_PATH = new RegExp(
+  `(^|[\\s(["'${TYPOGRAPHIC_QUOTES}]|${PATH_SEPARATOR})((?:(?!(?:${PATH_SEPARATOR}))[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`\\/\\\\])+(?:\\/(?:(?!(?:${PATH_SEPARATOR}))[^\\s<>"'${TYPOGRAPHIC_QUOTES}\`])+)+)`,
+  "gu",
+);
 
 // Bare prose paths need a filesystem root or a position, so `/api/users.json` stays a route,
 // and a file-shaped last segment.
@@ -1195,6 +1202,81 @@ export function absoluteFilePathMatches(text: string): Array<{ index: number; pa
       const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
       for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
         path = bareFilePath(source.slice(0, nameStart + tries[i]!.index));
+      }
+    }
+    if (path) paths.push({ index: match.index + match[1]!.length, path });
+  }
+  return paths;
+}
+
+function trimBarePathSource(source: string): { readonly path: string; readonly end: number } {
+  let parentheses = 0;
+  let brackets = 0;
+  for (const character of source) {
+    if (character === "(") parentheses += 1;
+    else if (character === ")") parentheses -= 1;
+    else if (character === "[") brackets += 1;
+    else if (character === "]") brackets -= 1;
+  }
+  let end = source.length;
+  while (end > 0) {
+    const character = source[end - 1]!;
+    if (character === ")" && parentheses < 0) parentheses += 1;
+    else if (character === "]" && brackets < 0) brackets += 1;
+    else if (!".,;!?:…".includes(character) && !SCRIPT_PUNCTUATION.test(character)) break;
+    end -= 1;
+  }
+  return { path: source.slice(0, end), end };
+}
+
+function bareRelativeFilePath(source: string): string | null {
+  const { path, end } = trimBarePathSource(source);
+  if (path.length === 0 || path.startsWith("/") || path.startsWith("\\")) return null;
+  if (path.endsWith("/") || (path.endsWith("/") && source.startsWith("...", end))) return null;
+  if (path.includes("://") || ELIDED_PATH_SEGMENT_PATTERN.test(path)) return null;
+  const firstSlash = path.indexOf("/");
+  if (firstSlash <= 0) return null;
+  const firstSegment = path.slice(0, firstSlash);
+  if (firstSegment.includes(":")) return null;
+  if (firstSegment.includes("@") && !firstSegment.startsWith("@")) return null;
+  if (
+    firstSegment !== "." &&
+    firstSegment !== ".." &&
+    !firstSegment.startsWith(".") &&
+    DOMAIN_FIRST_SEGMENT_PATTERN.test(firstSegment)
+  ) {
+    return null;
+  }
+  const hashPosition = HASH_POSITION_PATTERN.exec(path)?.[0];
+  const withoutHash = hashPosition ? path.slice(0, -hashPosition.length) : path;
+  if (hashPosition && /[?#]/.test(withoutHash)) return null;
+  const linePosition = POSITION_SUFFIX_PATTERN.exec(withoutHash)?.[0];
+  const filePath = linePosition ? withoutHash.slice(0, -linePosition.length) : withoutHash;
+  const basename = filePath.slice(filePath.lastIndexOf("/") + 1);
+  if (basename.length === 0) return null;
+  const hasPosition = hashPosition !== undefined || linePosition !== undefined;
+  const hasValidExtension =
+    ALPHA_FILE_EXTENSION_PATTERN.test(basename) &&
+    !VERSION_SUFFIX_PATTERN.test(basename) &&
+    !NUMERIC_DOTTED_PATTERN.test(basename);
+  if (!hasPosition && !hasValidExtension && !EXTENSIONLESS_FILE_NAMES.has(basename)) return null;
+  const parsed = parseMarkdownFileLink(path);
+  if (!parsed || (hashPosition && parsed.line === undefined)) return null;
+  return path;
+}
+
+export function relativeFilePathMatches(text: string): Array<{ index: number; path: string }> {
+  const paths: Array<{ index: number; path: string }> = [];
+  for (const match of text.matchAll(BARE_RELATIVE_PATH)) {
+    const cut = scriptPunctuationAfterAscii(match[2]!);
+    const source = cut > 0 ? match[2]!.slice(0, cut) : match[2]!;
+    const nameStart = source.lastIndexOf("/") + 1;
+    let path = bareRelativeFilePath(source);
+    if (path === null) {
+      const dashes = [...source.slice(nameStart).matchAll(/[\u2013\u2014]/gu)];
+      const tries = dashes.length > 8 ? [dashes[0]!, ...dashes.slice(-8)] : dashes;
+      for (let i = tries.length - 1; path === null && i >= 0; i -= 1) {
+        path = bareRelativeFilePath(source.slice(0, nameStart + tries[i]!.index));
       }
     }
     if (path) paths.push({ index: match.index + match[1]!.length, path });

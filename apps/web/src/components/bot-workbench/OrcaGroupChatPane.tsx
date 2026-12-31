@@ -2,17 +2,22 @@ import {
   roomProjectBinding,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
+  type Room,
   type RoomId,
   type RoomMember,
   type RoomMessageAuthor,
   type RoomSummary,
   type RoomTimeline,
   type RoomTimelineItem,
+  type ScopedThreadRef,
   type ThreadId,
 } from "@n9tools/contracts";
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   mergeRoomTimelineIncrement,
+  roomMemberThreadIds,
   roomMemberThreadState,
+  roomMountedFolders,
   roomOrchestration,
   roomThreadOpenable,
   roomTimelineAfterSequence,
@@ -35,12 +40,15 @@ import {
 } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
+import type { MarkdownExtensions } from "../../markdown/wordsHast";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
+import ChatMarkdown from "../ChatMarkdown";
 import { RelativeTime } from "../RelativeTime";
 import { RoomComposer, type RoomComposerHandle } from "../rooms/RoomComposer";
+import { roomMemberCurrentFolder } from "../rooms/roomContext.logic";
 import { RoomHandoffCapsule } from "../rooms/RoomHandoffCapsule";
 import { fetchTimelineIncrement, roomEnvironment } from "../rooms/roomAtoms";
 import { roomCommandFailure } from "../rooms/roomCommandResult";
@@ -59,6 +67,66 @@ import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { OrcaBotAvatar } from "./OrcaBotAvatar";
 
 const ALWAYS_ALLOWED = Atom.make(true);
+const USER_MESSAGE_MARKDOWN: MarkdownExtensions = { userMessage: true, leadingWhitespace: true };
+
+function resolveRoomWorkspaceRoots(
+  room: Room,
+  members: readonly RoomMember[],
+  snapshot: OrchestrationV2ShellSnapshot | null,
+  preferredRoot?: string | undefined,
+): string[] {
+  const roots: string[] = [];
+  const seen = new Set<string>();
+  const add = (dir: string | null | undefined) => {
+    if (!dir || seen.has(dir)) return;
+    seen.add(dir);
+    roots.push(dir);
+  };
+  add(preferredRoot);
+  const projectRootById = new Map(
+    (snapshot?.projects ?? []).map((project) => [project.id, project.workspaceRoot]),
+  );
+  const threadById = new Map((snapshot?.threads ?? []).map((thread) => [thread.id, thread]));
+  add(projectRootById.get(room.projectId));
+  for (const folder of roomMountedFolders(room)) {
+    add(projectRootById.get(folder.projectId));
+  }
+  for (const member of members) {
+    for (const threadId of roomMemberThreadIds(member)) {
+      const thread = threadById.get(threadId);
+      if (thread === undefined) continue;
+      add(thread.worktreePath);
+      add(projectRootById.get(thread.projectId));
+    }
+  }
+  return roots;
+}
+
+function resolveAuthorWorkspaceCwd(input: {
+  readonly threadId?: ThreadId | undefined;
+  readonly member: RoomMember | undefined;
+  readonly room: Room;
+  readonly snapshot: OrchestrationV2ShellSnapshot | null;
+  readonly fallbackCwd: string | undefined;
+}): string | undefined {
+  const projects = input.snapshot?.projects ?? [];
+  const rootForProject = (projectId: string) =>
+    projects.find((project) => project.id === projectId)?.workspaceRoot;
+  if (input.threadId !== undefined) {
+    const thread = input.snapshot?.threads.find((candidate) => candidate.id === input.threadId);
+    if (thread !== undefined) {
+      if (thread.worktreePath) return thread.worktreePath;
+      const projectRoot = rootForProject(thread.projectId);
+      if (projectRoot) return projectRoot;
+    }
+  }
+  if (input.member !== undefined) {
+    const folderId = roomMemberCurrentFolder(input.member, input.room);
+    const folderRoot = rootForProject(folderId);
+    if (folderRoot) return folderRoot;
+  }
+  return input.fallbackCwd;
+}
 
 async function copyTextToClipboard(text: string): Promise<boolean> {
   try {
@@ -129,6 +197,8 @@ export function OrcaGroupChatPane(props: {
   readonly roomId: RoomId;
   readonly summary: RoomSummary | null;
   readonly onOpenThread: (threadId: ThreadId) => void;
+  readonly panelRef?: ScopedThreadRef | undefined;
+  readonly activeWorkspaceRoot?: string | undefined;
   readonly onRegisterComposer?: ((handle: RoomComposerHandle | null) => void) | undefined;
 }) {
   const gt = useGT();
@@ -306,6 +376,15 @@ export function OrcaGroupChatPane(props: {
   const orchestration = roomOrchestration(room);
   const replyPolicy =
     orchestration.mode === "router" ? orchestration.replyPolicy : room.replyPolicy;
+  const roomPanelRef = props.panelRef ?? scopeThreadRef(props.environmentId, room.hostThreadId);
+  const roomAllWorkspaceRoots = resolveRoomWorkspaceRoots(
+    room,
+    members,
+    snapshot,
+    props.activeWorkspaceRoot,
+  );
+  const roomActiveWorkspaceRoot = props.activeWorkspaceRoot ?? roomAllWorkspaceRoots[0];
+  const getAgentDirectories = () => roomAllWorkspaceRoots;
 
   const activeProposalItems = displayItems.filter(
     (item): item is RoomTimelineItem & { readonly type: "proposal" } =>
@@ -468,6 +547,13 @@ export function OrcaGroupChatPane(props: {
               }
 
               if (item.type === "post") {
+                const postMember = resolveAuthorMember(item.author, members);
+                const postCwd = resolveAuthorWorkspaceCwd({
+                  member: postMember,
+                  room,
+                  snapshot,
+                  fallbackCwd: roomActiveWorkspaceRoot,
+                });
                 return (
                   <div
                     key={roomTimelineItemIdentity(item)}
@@ -482,7 +568,16 @@ export function OrcaGroupChatPane(props: {
                     <span className="shrink-0 font-medium text-foreground/80">
                       {item.author.name}
                     </span>
-                    <span className="min-w-0 flex-1 truncate">{item.text}</span>
+                    <ChatMarkdown
+                      inline
+                      text={item.text}
+                      cwd={postCwd}
+                      panelRoot={roomActiveWorkspaceRoot}
+                      agentDirectories={getAgentDirectories}
+                      threadRef={roomPanelRef}
+                      environmentId={props.environmentId}
+                      className="min-w-0 flex-1 truncate text-xs text-muted-foreground"
+                    />
                     <span className="shrink-0 text-3xs tabular-nums">
                       <RelativeTime timestamp={item.createdAt} />
                     </span>
@@ -500,9 +595,17 @@ export function OrcaGroupChatPane(props: {
                     className="group/owner-msg flex flex-col items-end gap-1"
                   >
                     <div className="max-w-[80%] rounded-2xl bg-message px-3.5 py-2.5 text-message-foreground">
-                      <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                        {item.text}
-                      </p>
+                      <ChatMarkdown
+                        text={item.text}
+                        extensions={USER_MESSAGE_MARKDOWN}
+                        lineBreaks
+                        parseRawHtml={false}
+                        cwd={roomActiveWorkspaceRoot}
+                        panelRoot={roomActiveWorkspaceRoot}
+                        agentDirectories={getAgentDirectories}
+                        threadRef={roomPanelRef}
+                        environmentId={props.environmentId}
+                      />
                     </div>
                     <div className="flex items-center gap-1 px-1 text-3xs text-muted-foreground opacity-0 transition-opacity group-hover/owner-msg:opacity-100 group-focus-within/owner-msg:opacity-100">
                       <span>
@@ -538,6 +641,13 @@ export function OrcaGroupChatPane(props: {
                 const liveStatus =
                   member === undefined ? "idle" : memberLiveStatus(member, snapshot);
                 const openable = item.openable !== false && roomThreadOpenable(item.threadId, room);
+                const authorCwd = resolveAuthorWorkspaceCwd({
+                  threadId: item.threadId,
+                  member,
+                  room,
+                  snapshot,
+                  fallbackCwd: roomActiveWorkspaceRoot,
+                });
 
                 return (
                   <div
@@ -640,7 +750,14 @@ export function OrcaGroupChatPane(props: {
                       </div>
                     </div>
                     <div className="min-w-0 px-0.5 text-sm leading-relaxed text-foreground">
-                      <p className="whitespace-pre-wrap break-words">{item.text}</p>
+                      <ChatMarkdown
+                        text={item.text}
+                        cwd={authorCwd}
+                        panelRoot={roomActiveWorkspaceRoot}
+                        agentDirectories={getAgentDirectories}
+                        threadRef={roomPanelRef}
+                        environmentId={props.environmentId}
+                      />
                     </div>
                   </div>
                 );

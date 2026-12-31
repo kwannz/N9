@@ -1,8 +1,10 @@
+import type { EnvironmentId, ScopedThreadRef } from "@n9tools/contracts";
 import { T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, ArrowUpRightIcon, Link2Icon } from "lucide-react";
 import { useEffect } from "react";
 
 import { useOwnerWindow } from "../../lib/ownerWindow";
+import ChatMarkdown from "../ChatMarkdown";
 import { Button } from "../ui/button";
 import { OrcaBotAvatar } from "./OrcaBotAvatar";
 import { OrcaItemStatusIcon } from "./OrcaItemStatusIcon";
@@ -33,6 +35,11 @@ function statusLabel(status: WorkbenchItem["status"], gt: ReturnType<typeof useG
 export function OrcaItemDetailPane(props: {
   readonly item: WorkbenchItem;
   readonly showOwner?: boolean | undefined;
+  readonly environmentId?: EnvironmentId | undefined;
+  readonly threadRef?: ScopedThreadRef | undefined;
+  readonly cwd?: string | undefined;
+  readonly panelRoot?: string | undefined;
+  readonly agentDirectories?: (() => ReadonlyArray<string>) | undefined;
   readonly onBack: () => void;
   readonly onOpenLink?: ((link: WorkbenchItemLink) => void) | undefined;
   readonly now?: number | undefined;
@@ -133,9 +140,16 @@ export function OrcaItemDetailPane(props: {
               <span className="size-2 rounded-full bg-agent-question" aria-hidden="true" />
               <T>Needs you</T>
             </div>
-            <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-5 text-foreground">
-              {item.question.text}
-            </p>
+            <div className="mt-2 text-sm leading-5 text-foreground">
+              <ChatMarkdown
+                text={item.question.text}
+                cwd={props.cwd}
+                panelRoot={props.panelRoot}
+                agentDirectories={props.agentDirectories}
+                threadRef={props.threadRef}
+                environmentId={props.environmentId}
+              />
+            </div>
             {item.question.gist !== undefined ? (
               <p className="mt-1.5 text-xs text-muted-foreground">
                 {gt`From ${{ name: item.question.gist }}`}
@@ -158,9 +172,16 @@ export function OrcaItemDetailPane(props: {
             <h3 className="text-xs font-medium text-muted-foreground">
               <T>Details</T>
             </h3>
-            <p className="whitespace-pre-wrap break-words text-sm leading-5 text-foreground">
-              {item.description}
-            </p>
+            <div className="text-sm leading-5 text-foreground">
+              <ChatMarkdown
+                text={item.description}
+                cwd={props.cwd}
+                panelRoot={props.panelRoot}
+                agentDirectories={props.agentDirectories}
+                threadRef={props.threadRef}
+                environmentId={props.environmentId}
+              />
+            </div>
           </div>
         ) : null}
 

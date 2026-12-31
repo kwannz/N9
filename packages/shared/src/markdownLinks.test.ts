@@ -9,6 +9,7 @@ import {
 import {
   INLINE_CODE_FILE_LINK_REGEX,
   absoluteFilePathMatches,
+  relativeFilePathMatches,
   inlineCodeFilePathCandidate,
   isMarkdownFileLinkLabel,
   parseMarkdownFileLink,
@@ -314,5 +315,44 @@ describe("absoluteFilePathMatches", () => {
     ]) {
       expect(absoluteFilePathMatches(text!).map((match) => match.path)).toEqual([path]);
     }
+  });
+});
+
+describe("relativeFilePathMatches", () => {
+  it.each([
+    [
+      "check apps/web/src/components/ChatView.tsx:4820 now",
+      ["apps/web/src/components/ChatView.tsx:4820"],
+    ],
+    ["see src/a.ts:12 for details", ["src/a.ts:12"]],
+    [
+      "inspect ./packages/shared/src/markdownLinks.ts#L10-L20",
+      ["./packages/shared/src/markdownLinks.ts#L10-L20"],
+    ],
+    [
+      "read ../docs/README.md and .github/workflows/ci.yml",
+      ["../docs/README.md", ".github/workflows/ci.yml"],
+    ],
+    ["请查看 src/a.ts:12，然后修复", ["src/a.ts:12"]],
+    ["检查（apps/web/src/index.css）和 docs/plan.md。", ["apps/web/src/index.css", "docs/plan.md"]],
+    ["see src/a.ts—the handler", ["src/a.ts"]],
+    ["build ops/Dockerfile next", ["ops/Dockerfile"]],
+  ])("matches bare relative file paths in %s", (text, expected) => {
+    expect(relativeFilePathMatches(text).map((match) => match.path)).toEqual(expected);
+  });
+
+  it.each([
+    "release v1.2.3 is out",
+    "tag release/v1.2.3 is frozen",
+    "visit https://a.com/b.ts or http://example.com/a/b.ts:10",
+    "mail mailto:user@a.com/b.ts or user@a.com/b.ts",
+    "open github.com/org/repo.ts",
+    "ratio 1/2 and 9.5/10 on 10/20/2026",
+    "choose yes/no and/or maybe",
+    "absolute /home/user/report.md stays for absolute matcher",
+    "use model:codex/gpt-6.1 here",
+    "elided docs/.../notes.md",
+  ])("ignores non-file text: %s", (text) => {
+    expect(relativeFilePathMatches(text)).toEqual([]);
   });
 });

@@ -14,7 +14,7 @@ import { expandGithubEmojiAliases } from "@n9tools/client-runtime/pull-request-m
 import { resolveChangeRequestMediaUrl } from "@n9tools/client-runtime/pull-request-references";
 import { expandIndentedCodeTabs } from "@n9tools/shared/markdownListIndentation";
 import { GITHUB_ALERT_MARKER } from "@n9tools/shared/markdownGithubAlerts";
-import { absoluteFilePathMatches } from "@n9tools/shared/markdownLinks";
+import { absoluteFilePathMatches, relativeFilePathMatches } from "@n9tools/shared/markdownLinks";
 import {
   rehypeNormalizeLocalFileLinks,
   rehypePreserveImageSourceMeta,
@@ -70,6 +70,8 @@ export interface WordsHastOptions {
   readonly escapeHtml: boolean;
   /** `★ Insight ───` blocks render as insight callouts. */
   readonly insights: boolean;
+  /** Bare relative file paths like `src/a.ts:12` become file links when a workspace cwd exists. */
+  readonly linkRelativePaths?: boolean;
   readonly extensions: MarkdownExtensions;
 }
 
@@ -772,6 +774,22 @@ function linkText(value: string, walk: Walk): ElementContent[] | null {
     offset = index + path.length;
   }
   if (offset < value.length) parts.push({ type: "text", value: value.slice(offset) });
+  if (walk.options.linkRelativePaths === true && walk.options.extensions.inert !== true) {
+    parts = parts.flatMap((part) => {
+      if (part.type !== "text") return [part];
+      const found = relativeFilePathMatches(part.value);
+      if (found.length === 0) return [part];
+      const linked: ElementContent[] = [];
+      let start = 0;
+      for (const { index, path } of found) {
+        if (start < index) linked.push({ type: "text", value: part.value.slice(start, index) });
+        linked.push(link(path, path));
+        start = index + path.length;
+      }
+      if (start < part.value.length) linked.push({ type: "text", value: part.value.slice(start) });
+      return linked;
+    });
+  }
   const autolinks = walk.options.extensions.changeRequest?.autolinks;
   if (autolinks) {
     parts = parts.flatMap((part) => {
