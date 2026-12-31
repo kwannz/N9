@@ -14,13 +14,32 @@ const AVATAR_TONES = [
   "bg-orange-500/15 text-orange-700 dark:text-orange-300",
 ] as const;
 
-export function botAvatarToneClass(seed: string): string {
+const AVATAR_RAIL_TONES = [
+  "bg-emerald-500/35 dark:bg-emerald-400/30",
+  "bg-sky-500/35 dark:bg-sky-400/30",
+  "bg-amber-500/40 dark:bg-amber-400/30",
+  "bg-violet-500/35 dark:bg-violet-400/30",
+  "bg-rose-500/35 dark:bg-rose-400/30",
+  "bg-teal-500/35 dark:bg-teal-400/30",
+  "bg-indigo-500/35 dark:bg-indigo-400/30",
+  "bg-orange-500/40 dark:bg-orange-400/30",
+] as const;
+
+function avatarToneIndex(seed: string): number {
   let hash = 2166136261;
   for (let i = 0; i < seed.length; i += 1) {
     hash ^= seed.charCodeAt(i);
     hash = Math.imul(hash, 16777619);
   }
-  return AVATAR_TONES[Math.abs(hash) % AVATAR_TONES.length]!;
+  return Math.abs(hash) % AVATAR_TONES.length;
+}
+
+export function botAvatarToneClass(seed: string): string {
+  return AVATAR_TONES[avatarToneIndex(seed)]!;
+}
+
+export function botAvatarRailClass(seed: string): string {
+  return AVATAR_RAIL_TONES[avatarToneIndex(seed)]!;
 }
 
 function botAvatarInitial(name: string): string {

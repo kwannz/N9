@@ -1,14 +1,18 @@
+import "~/index.css";
+
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   AuthFilesystemReadScope,
   BotId,
   EnvironmentId,
+  MessageId,
   ProjectId,
   RoomId,
   RoomMemberId,
   RoomMemberInstanceId,
   ThreadId,
   type RoomSummary,
+  type RoomTimelineItem,
 } from "@n9tools/contracts";
 import {
   createMemoryHistory,
@@ -34,6 +38,7 @@ import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
 import { roomContextEnvironment } from "../rooms/roomContextAtoms";
 import { SidebarChromeFooter } from "../sidebar/SidebarChrome";
 import { SidebarProvider } from "../ui/sidebar";
+import { OrcaGroupChatPane } from "./OrcaGroupChatPane";
 import { OrcaGroupSettingsPanel } from "./OrcaBotSettingsPanel";
 import { OrcaBotsSidebarSectionView } from "./OrcaBotsSidebarSection";
 import { OrcaItemDetailPane } from "./OrcaItemDetailPane";
@@ -706,6 +711,262 @@ describe("Orca bot-workbench UI", () => {
     } finally {
       Reflect.set(environmentSummaries, "connectedEnvironmentIdsAtom", originalConnected);
       Reflect.set(environmentPresentations, "presentationsAtom", originalPresentations);
+    }
+  });
+
+  it("separates consecutive member replies clearly, groups same-member bursts, and keeps post strips restrained", async () => {
+    const envId = EnvironmentId.make("env-room-readability");
+    const roomId = RoomId.make("room:readability");
+    const alphaBotId = BotId.make("bot:alpha");
+    const betaBotId = BotId.make("bot:beta");
+    const alphaInstanceId = RoomMemberInstanceId.make("rmi:alpha");
+    const betaInstanceId = RoomMemberInstanceId.make("rmi:beta");
+    const hostThreadId = ThreadId.make("thread:host");
+    const alphaThreadId = ThreadId.make("thread:alpha");
+    const betaThreadId = ThreadId.make("thread:beta");
+
+    const summary: RoomSummary = {
+      room: {
+        id: roomId,
+        name: "Readability Room",
+        projectId: ProjectId.make("proj:1"),
+        folders: [ProjectId.make("proj:1")],
+        hostThreadId,
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+        epoch: 1,
+        paused: false,
+        archivedAt: null,
+        createdAt: "2026-07-10T09:00:00.000Z",
+        updatedAt: "2026-07-10T11:45:00.000Z",
+      },
+      members: [
+        {
+          roomId,
+          memberId: RoomMemberId.make("mem:host"),
+          kind: "human",
+          botId: null,
+          threadId: hostThreadId,
+          threads: [],
+          name: "Owner",
+          joinedAt: "2026-07-10T09:00:00.000Z",
+        },
+        {
+          roomId,
+          memberId: RoomMemberId.make("mem:alpha"),
+          kind: "bot",
+          botId: alphaBotId,
+          sourceBotId: alphaBotId,
+          instanceId: alphaInstanceId,
+          status: "active",
+          threadId: alphaThreadId,
+          threads: [],
+          name: "Alpha Reviewer",
+          health: "idle",
+          joinedAt: "2026-07-10T09:00:00.000Z",
+        },
+        {
+          roomId,
+          memberId: RoomMemberId.make("mem:beta"),
+          kind: "bot",
+          botId: betaBotId,
+          sourceBotId: betaBotId,
+          instanceId: betaInstanceId,
+          status: "active",
+          threadId: betaThreadId,
+          threads: [],
+          name: "Beta Builder",
+          health: "idle",
+          joinedAt: "2026-07-10T09:00:00.000Z",
+        },
+      ],
+      state: {
+        roomId,
+        epoch: 1,
+        lastSequence: 7,
+        humanUtteranceCount: 2,
+        handoffCount: 0,
+        handoffLimit: 8,
+        paused: false,
+        stopReason: null,
+        watermarks: {},
+        pending: [],
+        openAsks: [],
+        humanUtterances: [],
+      },
+    };
+
+    const items: readonly RoomTimelineItem[] = [
+      {
+        type: "message",
+        order: 1,
+        eventSequence: 1,
+        messageId: MessageId.make("m:human-1"),
+        threadId: hostThreadId,
+        role: "user",
+        author: { kind: "human", name: "Owner" },
+        text: "Please check build and docs.",
+        createdAt: "2026-07-10T11:50:00.000Z",
+        utteranceNumber: 1,
+      },
+      {
+        type: "message",
+        order: 2,
+        eventSequence: 2,
+        messageId: MessageId.make("m:alpha-1"),
+        threadId: alphaThreadId,
+        role: "assistant",
+        author: { kind: "bot", botId: alphaBotId, name: "Alpha Reviewer" },
+        text: "Alpha first analysis paragraph.",
+        createdAt: "2026-07-10T11:51:00.000Z",
+      },
+      {
+        type: "message",
+        order: 3,
+        eventSequence: 3,
+        messageId: MessageId.make("m:alpha-2"),
+        threadId: alphaThreadId,
+        role: "assistant",
+        author: { kind: "bot", botId: alphaBotId, name: "Alpha Reviewer" },
+        text: "Alpha follow-up detail in the same turn.",
+        createdAt: "2026-07-10T11:52:00.000Z",
+      },
+      {
+        type: "message",
+        order: 4,
+        eventSequence: 4,
+        messageId: MessageId.make("m:beta-1"),
+        threadId: betaThreadId,
+        role: "assistant",
+        author: { kind: "bot", botId: betaBotId, name: "Beta Builder" },
+        text: "Beta independent review reply.",
+        createdAt: "2026-07-10T11:53:00.000Z",
+      },
+      {
+        type: "message",
+        order: 5,
+        eventSequence: 5,
+        messageId: MessageId.make("m:human-2"),
+        threadId: hostThreadId,
+        role: "user",
+        author: { kind: "human", name: "Owner" },
+        text: "Thanks, post a quick status once green.",
+        createdAt: "2026-07-10T11:54:00.000Z",
+        utteranceNumber: 2,
+      },
+      {
+        type: "post",
+        order: 6,
+        eventSequence: 6,
+        messageId: MessageId.make("p:beta-1"),
+        author: { kind: "bot", botId: betaBotId, name: "Beta Builder" },
+        text: "Build pipeline passed",
+        createdAt: "2026-07-10T11:55:00.000Z",
+      },
+    ];
+
+    using _timeline = vi.spyOn(roomEnvironment, "timeline").mockReturnValue(
+      Atom.make(
+        AsyncResult.success({
+          room: summary.room,
+          members: summary.members,
+          state: summary.state,
+          items,
+        }),
+      ) as never,
+    );
+
+    const container = document.createElement("div");
+    container.style.width = "900px";
+    container.style.height = "800px";
+    container.style.display = "flex";
+    document.body.append(container);
+
+    try {
+      await using screen = await render(
+        <OrcaGroupChatPane
+          environmentId={envId}
+          roomId={roomId}
+          summary={summary}
+          onOpenThread={() => {}}
+        />,
+        { container },
+      );
+
+      await expect.element(screen.getByText("Alpha first analysis paragraph.")).toBeVisible();
+      await expect
+        .element(screen.getByText("Alpha follow-up detail in the same turn."))
+        .toBeVisible();
+      await expect.element(screen.getByText("Beta independent review reply.")).toBeVisible();
+      await expect.element(screen.getByText("Build pipeline passed")).toBeVisible();
+
+      const botTurns = container.querySelectorAll<HTMLElement>(
+        '[data-testid="orca-group-bot-turn"]',
+      );
+      expect(botTurns).toHaveLength(2);
+      const alphaTurn = botTurns[0]!;
+      const betaTurn = botTurns[1]!;
+
+      // Same-member consecutive messages are grouped into one turn with a single header and continuation block.
+      expect(alphaTurn.dataset.turnMessageCount).toBe("2");
+      expect(betaTurn.dataset.turnMessageCount).toBe("1");
+      expect(alphaTurn.querySelectorAll('[data-testid="orca-group-bot-turn-header"]')).toHaveLength(
+        1,
+      );
+      const alphaMessages = alphaTurn.querySelectorAll<HTMLElement>(
+        '[data-testid="orca-group-bot-message"]',
+      );
+      expect(alphaMessages).toHaveLength(2);
+      expect(alphaMessages[0]!.dataset.groupContinuation).toBeUndefined();
+      expect(alphaMessages[1]!.dataset.groupContinuation).toBe("true");
+
+      // Different-member turns have >= 32px vertical separation, clearly larger than intra-turn continuation spacing.
+      const alphaRect = alphaTurn.getBoundingClientRect();
+      const betaRect = betaTurn.getBoundingClientRect();
+      const interMemberGap = betaRect.top - alphaRect.bottom;
+      expect(interMemberGap).toBeGreaterThanOrEqual(32);
+
+      const continuationGap =
+        alphaMessages[1]!.getBoundingClientRect().top -
+        alphaMessages[0]!.getBoundingClientRect().bottom;
+      expect(continuationGap).toBeGreaterThanOrEqual(10);
+      expect(continuationGap).toBeLessThan(interMemberGap);
+
+      // Human round following a bot turn has even wider vertical breathing room than bot-to-bot turns.
+      const ownerMessages = container.querySelectorAll<HTMLElement>(
+        '[data-testid="orca-group-owner-message"]',
+      );
+      expect(ownerMessages).toHaveLength(2);
+      const botToHumanGap = ownerMessages[1]!.getBoundingClientRect().top - betaRect.bottom;
+      expect(botToHumanGap).toBeGreaterThanOrEqual(36);
+      expect(botToHumanGap).toBeGreaterThan(interMemberGap);
+
+      // Member header has top divider + subtle tinted surface; body aligns past avatar with a vertical rail.
+      const betaHeader = betaTurn.querySelector<HTMLElement>(
+        '[data-testid="orca-group-bot-turn-header"]',
+      )!;
+      const betaBody = betaTurn.querySelector<HTMLElement>(
+        '[data-testid="orca-group-bot-turn-body"]',
+      )!;
+      const betaRail = betaTurn.querySelector<HTMLElement>(
+        '[data-testid="orca-group-bot-turn-rail"]',
+      )!;
+      const headerStyle = getComputedStyle(betaHeader);
+      const bodyStyle = getComputedStyle(betaBody);
+      expect(Number.parseFloat(headerStyle.borderTopWidth)).toBeGreaterThanOrEqual(1);
+      expect(headerStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+      expect(Number.parseFloat(bodyStyle.paddingLeft)).toBeGreaterThanOrEqual(40);
+      expect(betaRail.getBoundingClientRect().height).toBeGreaterThan(0);
+
+      // Status post strip stays compact and restrained relative to turn gaps.
+      const postEl = container.querySelector<HTMLElement>(
+        '[data-testid="orca-group-status-post"]',
+      )!;
+      const humanToPostGap =
+        postEl.getBoundingClientRect().top - ownerMessages[1]!.getBoundingClientRect().bottom;
+      expect(humanToPostGap).toBeLessThan(interMemberGap);
+    } finally {
+      container.remove();
     }
   });
 });
