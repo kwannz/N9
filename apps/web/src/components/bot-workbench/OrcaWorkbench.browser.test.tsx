@@ -3,6 +3,7 @@ import "~/index.css";
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   AuthFilesystemReadScope,
+  AuthOrchestrationOperateScope,
   BotId,
   EnvironmentId,
   MessageId,
@@ -714,16 +715,20 @@ describe("Orca bot-workbench UI", () => {
     }
   });
 
-  it("separates consecutive member replies clearly, groups same-member bursts, and keeps post strips restrained", async () => {
+  it("renders every message as an independent WeChat-style bubble without merging consecutive member messages, and renders active statuses as separate bubbles", async () => {
     const envId = EnvironmentId.make("env-room-readability");
     const roomId = RoomId.make("room:readability");
     const alphaBotId = BotId.make("bot:alpha");
     const betaBotId = BotId.make("bot:beta");
+    const gammaBotId = BotId.make("bot:gamma");
     const alphaInstanceId = RoomMemberInstanceId.make("rmi:alpha");
     const betaInstanceId = RoomMemberInstanceId.make("rmi:beta");
+    const gammaInstanceId = RoomMemberInstanceId.make("rmi:gamma");
     const hostThreadId = ThreadId.make("thread:host");
     const alphaThreadId = ThreadId.make("thread:alpha");
     const betaThreadId = ThreadId.make("thread:beta");
+    const gammaThreadId = ThreadId.make("thread:gamma");
+    const onOpenThread = vi.fn();
 
     const summary: RoomSummary = {
       room: {
@@ -762,7 +767,7 @@ describe("Orca bot-workbench UI", () => {
           threadId: alphaThreadId,
           threads: [],
           name: "Alpha Reviewer",
-          health: "idle",
+          health: "working",
           joinedAt: "2026-07-10T09:00:00.000Z",
         },
         {
@@ -776,6 +781,20 @@ describe("Orca bot-workbench UI", () => {
           threadId: betaThreadId,
           threads: [],
           name: "Beta Builder",
+          health: "waiting",
+          joinedAt: "2026-07-10T09:00:00.000Z",
+        },
+        {
+          roomId,
+          memberId: RoomMemberId.make("mem:gamma"),
+          kind: "bot",
+          botId: gammaBotId,
+          sourceBotId: gammaBotId,
+          instanceId: gammaInstanceId,
+          status: "active",
+          threadId: gammaThreadId,
+          threads: [],
+          name: "Gamma Tester",
           health: "idle",
           joinedAt: "2026-07-10T09:00:00.000Z",
         },
@@ -828,7 +847,7 @@ describe("Orca bot-workbench UI", () => {
         threadId: alphaThreadId,
         role: "assistant",
         author: { kind: "bot", botId: alphaBotId, name: "Alpha Reviewer" },
-        text: "Alpha follow-up detail in the same turn.",
+        text: "Alpha follow-up detail in a separate bubble.",
         createdAt: "2026-07-10T11:52:00.000Z",
       },
       {
@@ -865,6 +884,15 @@ describe("Orca bot-workbench UI", () => {
       },
     ];
 
+    using _session = vi.spyOn(environmentSession, "sessionStateAtom").mockReturnValue(
+      Atom.make(
+        AsyncResult.success({
+          authenticated: true,
+          role: "owner" as const,
+          scopes: [AuthOrchestrationOperateScope],
+        }),
+      ) as never,
+    );
     using _timeline = vi.spyOn(roomEnvironment, "timeline").mockReturnValue(
       Atom.make(
         AsyncResult.success({
@@ -888,83 +916,110 @@ describe("Orca bot-workbench UI", () => {
           environmentId={envId}
           roomId={roomId}
           summary={summary}
-          onOpenThread={() => {}}
+          onOpenThread={onOpenThread}
         />,
         { container },
       );
 
       await expect.element(screen.getByText("Alpha first analysis paragraph.")).toBeVisible();
       await expect
-        .element(screen.getByText("Alpha follow-up detail in the same turn."))
+        .element(screen.getByText("Alpha follow-up detail in a separate bubble."))
         .toBeVisible();
       await expect.element(screen.getByText("Beta independent review reply.")).toBeVisible();
       await expect.element(screen.getByText("Build pipeline passed")).toBeVisible();
 
-      const botTurns = container.querySelectorAll<HTMLElement>(
-        '[data-testid="orca-group-bot-turn"]',
-      );
-      expect(botTurns).toHaveLength(2);
-      const alphaTurn = botTurns[0]!;
-      const betaTurn = botTurns[1]!;
-
-      // Same-member consecutive messages are grouped into one turn with a single header and continuation block.
-      expect(alphaTurn.dataset.turnMessageCount).toBe("2");
-      expect(betaTurn.dataset.turnMessageCount).toBe("1");
-      expect(alphaTurn.querySelectorAll('[data-testid="orca-group-bot-turn-header"]')).toHaveLength(
-        1,
-      );
-      const alphaMessages = alphaTurn.querySelectorAll<HTMLElement>(
+      // Consecutive messages from the same member are never merged: 3 bot messages => 3 independent blocks, 3 headers, 3 bubbles.
+      expect(container.querySelectorAll('[data-testid="orca-group-bot-turn"]')).toHaveLength(0);
+      const botMessages = container.querySelectorAll<HTMLElement>(
         '[data-testid="orca-group-bot-message"]',
       );
-      expect(alphaMessages).toHaveLength(2);
-      expect(alphaMessages[0]!.dataset.groupContinuation).toBeUndefined();
-      expect(alphaMessages[1]!.dataset.groupContinuation).toBe("true");
+      expect(botMessages).toHaveLength(3);
 
-      // Different-member turns have >= 32px vertical separation, clearly larger than intra-turn continuation spacing.
-      const alphaRect = alphaTurn.getBoundingClientRect();
-      const betaRect = betaTurn.getBoundingClientRect();
-      const interMemberGap = betaRect.top - alphaRect.bottom;
-      expect(interMemberGap).toBeGreaterThanOrEqual(32);
+      const alphaMsg1 = botMessages[0]!;
+      const alphaMsg2 = botMessages[1]!;
+      const betaMsg = botMessages[2]!;
+      expect(alphaMsg1.dataset.messageAuthor).toBe(alphaBotId);
+      expect(alphaMsg2.dataset.messageAuthor).toBe(alphaBotId);
+      expect(betaMsg.dataset.messageAuthor).toBe(betaBotId);
 
-      const continuationGap =
-        alphaMessages[1]!.getBoundingClientRect().top -
-        alphaMessages[0]!.getBoundingClientRect().bottom;
-      expect(continuationGap).toBeGreaterThanOrEqual(10);
-      expect(continuationGap).toBeLessThan(interMemberGap);
+      // Each consecutive Alpha message has its own 32px avatar, name header row, and rounded bubble.
+      for (const msgEl of [alphaMsg1, alphaMsg2, betaMsg]) {
+        const header = msgEl.querySelector<HTMLElement>(
+          '[data-testid="orca-group-bot-message-header"]',
+        );
+        const bubble = msgEl.querySelector<HTMLElement>('[data-testid="orca-group-bot-bubble"]');
+        const avatar = msgEl.firstElementChild as HTMLElement | null;
+        expect(header).not.toBeNull();
+        expect(bubble).not.toBeNull();
+        expect(avatar).not.toBeNull();
+        expect(avatar!.getBoundingClientRect().width).toBe(32);
+        expect(avatar!.getBoundingClientRect().height).toBe(32);
+        const bubbleStyle = getComputedStyle(bubble!);
+        expect(Number.parseFloat(bubbleStyle.borderTopWidth)).toBeGreaterThanOrEqual(1);
+        expect(bubbleStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
+        expect(Number.parseFloat(bubbleStyle.borderBottomLeftRadius)).toBeGreaterThanOrEqual(12);
+      }
 
-      // Human round following a bot turn has even wider vertical breathing room than bot-to-bot turns.
+      // Same-member consecutive bubbles and different-member bubbles share a clear 16-20px gap.
+      const sameMemberGap =
+        alphaMsg2.getBoundingClientRect().top - alphaMsg1.getBoundingClientRect().bottom;
+      const diffMemberGap =
+        betaMsg.getBoundingClientRect().top - alphaMsg2.getBoundingClientRect().bottom;
+      expect(sameMemberGap).toBeGreaterThanOrEqual(16);
+      expect(diffMemberGap).toBeGreaterThanOrEqual(16);
+
+      // Owner messages stay right-aligned bubbles with rounded corners.
       const ownerMessages = container.querySelectorAll<HTMLElement>(
         '[data-testid="orca-group-owner-message"]',
       );
       expect(ownerMessages).toHaveLength(2);
-      const botToHumanGap = ownerMessages[1]!.getBoundingClientRect().top - betaRect.bottom;
-      expect(botToHumanGap).toBeGreaterThanOrEqual(36);
-      expect(botToHumanGap).toBeGreaterThan(interMemberGap);
+      const ownerBubble = ownerMessages[0]!.querySelector<HTMLElement>(
+        '[data-testid="orca-group-owner-bubble"]',
+      )!;
+      expect(
+        Number.parseFloat(getComputedStyle(ownerBubble).borderTopLeftRadius),
+      ).toBeGreaterThanOrEqual(12);
 
-      // Member header has top divider + subtle tinted surface; body aligns past avatar with a vertical rail.
-      const betaHeader = betaTurn.querySelector<HTMLElement>(
-        '[data-testid="orca-group-bot-turn-header"]',
-      )!;
-      const betaBody = betaTurn.querySelector<HTMLElement>(
-        '[data-testid="orca-group-bot-turn-body"]',
-      )!;
-      const betaRail = betaTurn.querySelector<HTMLElement>(
-        '[data-testid="orca-group-bot-turn-rail"]',
-      )!;
-      const headerStyle = getComputedStyle(betaHeader);
-      const bodyStyle = getComputedStyle(betaBody);
-      expect(Number.parseFloat(headerStyle.borderTopWidth)).toBeGreaterThanOrEqual(1);
-      expect(headerStyle.backgroundColor).not.toBe("rgba(0, 0, 0, 0)");
-      expect(Number.parseFloat(bodyStyle.paddingLeft)).toBeGreaterThanOrEqual(40);
-      expect(betaRail.getBoundingClientRect().height).toBeGreaterThan(0);
-
-      // Status post strip stays compact and restrained relative to turn gaps.
+      // Status post renders as a centered compact capsule separated from neighboring messages.
       const postEl = container.querySelector<HTMLElement>(
         '[data-testid="orca-group-status-post"]',
       )!;
-      const humanToPostGap =
-        postEl.getBoundingClientRect().top - ownerMessages[1]!.getBoundingClientRect().bottom;
-      expect(humanToPostGap).toBeLessThan(interMemberGap);
+      expect(getComputedStyle(postEl).justifyContent).toBe("center");
+      expect(
+        postEl.getBoundingClientRect().top - ownerMessages[1]!.getBoundingClientRect().bottom,
+      ).toBeGreaterThanOrEqual(16);
+
+      // Active member statuses (working + waiting; idle Gamma excluded) render as independent status bubbles at the bottom.
+      const statusBubbles = container.querySelectorAll<HTMLElement>(
+        '[data-testid="orca-group-status-bubble"]',
+      );
+      expect(statusBubbles).toHaveLength(2);
+      const workingBubble = statusBubbles[0]!;
+      const waitingBubble = statusBubbles[1]!;
+      expect(workingBubble.dataset.memberStatus).toBe("working");
+      expect(waitingBubble.dataset.memberStatus).toBe("attention");
+      expect(workingBubble.textContent).toContain("Alpha Reviewer");
+      expect(workingBubble.textContent).toContain("Working");
+      expect(workingBubble.textContent).toContain("Stop");
+      expect(waitingBubble.textContent).toContain("Beta Builder");
+      expect(waitingBubble.textContent).toContain("Needs you");
+      expect(waitingBubble.querySelectorAll('[aria-label^="Stop "]')).toHaveLength(0);
+
+      // Status bubbles are positioned below the transcript and never use continuous CSS animations.
+      expect(workingBubble.getBoundingClientRect().top).toBeGreaterThanOrEqual(
+        postEl.getBoundingClientRect().bottom + 16,
+      );
+      for (const node of workingBubble.querySelectorAll("*")) {
+        expect(getComputedStyle(node).animationName).toBe("none");
+      }
+
+      // Clicking Thread inside a status bubble opens that member's session thread.
+      const alphaStatusThreadBtn = Array.from(workingBubble.querySelectorAll("button")).find(
+        (btn) => btn.textContent?.includes("Thread"),
+      );
+      expect(alphaStatusThreadBtn).toBeDefined();
+      await userEvent.click(alphaStatusThreadBtn!);
+      expect(onOpenThread).toHaveBeenCalledWith(alphaThreadId);
     } finally {
       container.remove();
     }

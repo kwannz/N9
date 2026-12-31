@@ -9922,8 +9922,8 @@
   "79f733459d35e434": "No bots or groups yet",
   "bff2dc11e4280cf7": "Resize bots and projects",
   "de5331276861cb54": "Copy message",
-  "32906eedaf3f26c6": ["Stop ", ["name"]],
   "f67e3bc321c6dc1f": ["Reply to ", ["name"]],
+  "32906eedaf3f26c6": ["Stop ", ["name"]],
   "0592c3b61007932a": "Dismiss proposal",
   "0ad531ed190b47ef": [
     [
@@ -9935,12 +9935,15 @@
       }
     ]
   ],
-  "5448ec6afe267f5f": "Loading group conversation…",
-  "0324998e77180e9d": "No messages yet. Mention a bot with @name or @everyone to start the group.",
   "ff1728d6a7065373": "Working",
   "1b7c524fccf06537": "Needs you",
+  "c0aa533143611b58": "Stalled",
+  "cb9b588441a36855": "Crashed",
+  "5448ec6afe267f5f": "Loading group conversation…",
+  "0324998e77180e9d": "No messages yet. Mention a bot with @name or @everyone to start the group.",
   "8dd1af28f77c440a": "Reply",
   "ada7b9a4d96959d2": "Thread",
+  "0be6b2546df12f66": "Stop",
   "55ac75fa82ba2dbf": "Jump to latest",
   "f1e5c1be1ac92361": "Approve",
   "e689af74c966195d": "Restore dismissed",
@@ -10006,7 +10009,6 @@
   "2204aec5bd4be989": "Add member",
   "2823d4b8ad77d73a": "Bind to project",
   "3d9761e81798fcd8": "Resume",
-  "0be6b2546df12f66": "Stop",
   "2ab5386c7f77ec0f": "Bind this room to a project folder to browse files, diffs, and terminals.",
   "ce529b01d05af1a8": "Bind",
   "a606af05a4ccb0e5": "Legacy multi-folder room · Bind to project",
