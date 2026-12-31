@@ -10,53 +10,33 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { useComposerDraftStore } from "../../composerDraftStore";
 import {
   readPersistedWorkspaceModes,
-  selectThreadBots,
   setThreadWorkspaceMode,
   switchWorkspaceMode,
   useWorkspaceModeStore,
-  type BotSelection,
   type WorkspaceMode,
 } from "./workspaceModeStore";
 
 const environmentId = EnvironmentId.make("local");
 const threadRef = (index: number) => scopeThreadRef(environmentId, ThreadId.make(`t${index}`));
-const modeArb = fc.constantFrom<WorkspaceMode[]>("coding", "agentbot-anc", "canvas");
-const selectionArb: fc.Arbitrary<BotSelection> = fc.oneof(
-  fc.record({
-    kind: fc.constant("room" as const),
-    environmentId: fc.constant(environmentId),
-    roomId: fc.string({ minLength: 1 }),
-  }),
-  fc.record({
-    kind: fc.constant("bot" as const),
-    environmentId: fc.constant(environmentId),
-    projectId: fc.constant(ProjectId.make("p")),
-    botId: fc.string({ minLength: 1 }),
-  }),
-);
+const modeArb = fc.constantFrom<WorkspaceMode[]>("coding", "canvas");
 const stepArb = fc.record({
   thread: fc.nat({ max: 130 }),
-  change: fc.oneof(modeArb, selectionArb),
+  mode: modeArb,
 });
 
 describe("workspace modes", () => {
-  it("remembers each recent thread's own mode and pick, through storage", () => {
+  it("remembers each recent thread's own mode through storage", () => {
     fc.assert(
       fc.property(fc.array(stepArb, { maxLength: 300 }), (steps) => {
         useWorkspaceModeStore.setState({ byThreadKey: {} });
-        const model = new Map<string, { mode: WorkspaceMode; selection: BotSelection | null }>();
-        for (const { thread, change } of steps) {
+        const model = new Map<string, { mode: WorkspaceMode }>();
+        for (const { thread, mode } of steps) {
           const key = scopedThreadKey(threadRef(thread));
-          const before = model.get(key) ?? { mode: "coding" as const, selection: null };
-          const after =
-            typeof change === "string"
-              ? { ...before, mode: change }
-              : { mode: "agentbot-anc" as const, selection: change };
-          if (typeof change === "string") setThreadWorkspaceMode(threadRef(thread), change);
-          else selectThreadBots(threadRef(thread), change);
-          if (typeof change === "string" && before.mode === change) continue;
+          const before = model.get(key) ?? { mode: "coding" as const };
+          setThreadWorkspaceMode(threadRef(thread), mode);
+          if (before.mode === mode) continue;
           model.delete(key);
-          model.set(key, after);
+          model.set(key, { mode });
         }
         const kept = Object.fromEntries([...model].slice(-100));
         const state = useWorkspaceModeStore.getState();
@@ -67,14 +47,19 @@ describe("workspace modes", () => {
     );
   });
 
-  it("reads any damaged storage as coding instead of failing", () => {
+  it("reads damaged storage or retired agentbot-anc entries as coding instead of failing", () => {
     fc.assert(
       fc.property(fc.dictionary(fc.string(), fc.anything()), (byThreadKey) => {
         for (const entry of Object.values(readPersistedWorkspaceModes({ byThreadKey }).byThreadKey))
-          expect(["coding", "agentbot-anc", "canvas"]).toContain(entry.mode);
+          expect(["coding", "canvas"]).toContain(entry.mode);
       }),
     );
     expect(readPersistedWorkspaceModes(null)).toEqual({ byThreadKey: {} });
+    expect(
+      readPersistedWorkspaceModes({
+        byThreadKey: { "local:t1": { mode: "agentbot-anc" } },
+      }),
+    ).toEqual({ byThreadKey: {} });
   });
 
   it("keys a draft's mode by its thread, not by the project its session names", () => {

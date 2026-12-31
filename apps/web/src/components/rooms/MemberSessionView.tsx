@@ -345,34 +345,6 @@ export function MemberSessionView(props: {
               }}
             />
           ) : null}
-          {(member.sourceBotId ?? null) !== null ? (
-            <Button
-              size="compact"
-              variant="outline"
-              render={
-                <Link
-                  to="/bots/$botId/settings"
-                  params={{ botId: member.sourceBotId! }}
-                  search={{ env: props.environmentId }}
-                />
-              }
-            >
-              <T>Edit source Bot settings →</T>
-            </Button>
-          ) : null}
-          <Button
-            size="compact"
-            variant="outline"
-            render={
-              <Link
-                to="/rooms/$roomId"
-                params={{ roomId: props.roomId }}
-                search={{ env: props.environmentId, memberSettings: props.memberId }}
-              />
-            }
-          >
-            <T>Member settings</T>
-          </Button>
         </div>
         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
           <span>

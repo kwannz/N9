@@ -155,7 +155,6 @@ export function installChatRouteCommands(router: AnyRouter): () => void {
   return registerCommands(
     {
       "workspaceMode.coding": modeCommand("coding"),
-      "workspaceMode.agentBot": modeCommand("agentbot-anc"),
       "workspaceMode.canvas": modeCommand("canvas"),
       "chat.newLocal": startNewLocal,
       "chat.newWithoutProject": (event) => {

@@ -12,10 +12,17 @@ import {
   syncRoomEmptyMentionNoticeContext,
 } from "@n9tools/client-runtime/state/rooms";
 import { T, useGT } from "gt-react";
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { SendIcon } from "lucide-react";
+import {
+  useEffect,
+  useImperativeHandle,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type RefObject,
+} from "react";
 
 import { Button } from "../ui/button";
-import { Textarea } from "../ui/textarea";
 import { roomEnvironment } from "./roomAtoms";
 import { roomCommandFailure } from "./roomCommandResult";
 import {
@@ -25,6 +32,11 @@ import {
   type RoomMentionCandidate,
 } from "./roomTimeline.logic";
 import { useAtomCommand } from "../../state/use-atom-command";
+
+export interface RoomComposerHandle {
+  readonly insertMention: (name: string) => void;
+  readonly insertText: (text: string) => void;
+}
 
 export function RoomComposer(props: {
   readonly environmentId: EnvironmentId;
@@ -42,6 +54,7 @@ export function RoomComposer(props: {
   readonly onPostStart: (text: string) => string;
   readonly onPostFailed: (localId: string) => void;
   readonly onPostSettled: (localId: string, utteranceNumber?: number) => void | Promise<void>;
+  readonly composerRef?: RefObject<RoomComposerHandle | null> | undefined;
 }) {
   const gt = useGT();
   const post = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
@@ -55,6 +68,50 @@ export function RoomComposer(props: {
   const [emptyMentionNotice, setEmptyMentionNotice] = useState(() =>
     initialRoomEmptyMentionNoticeState(""),
   );
+
+  const focusAtEnd = (nextLength: number) => {
+    requestAnimationFrame(() => {
+      const textarea = textareaRef.current;
+      if (textarea === null) return;
+      textarea.focus();
+      textarea.setSelectionRange(nextLength, nextLength);
+    });
+  };
+
+  useImperativeHandle(props.composerRef, () => ({
+    insertMention: (name: string) => {
+      const prefix = `@${name} `;
+      let nextLength = prefix.length;
+      setDraft((current) => {
+        if (current.startsWith(prefix)) {
+          nextLength = current.length;
+          return current;
+        }
+        const next = current.trim().length === 0 ? prefix : `${current.trimEnd()} ${prefix}`;
+        nextLength = next.length;
+        return next;
+      });
+      setCaret(nextLength);
+      setActiveIndex(0);
+      setClosedToken(null);
+      setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
+      focusAtEnd(nextLength);
+    },
+    insertText: (text: string) => {
+      const trimmed = text.trim();
+      if (trimmed.length === 0) return;
+      let nextLength = trimmed.length;
+      setDraft((current) => {
+        const next = current.trim().length === 0 ? trimmed : `${current.trimEnd()}\n\n${trimmed}`;
+        nextLength = next.length;
+        return next;
+      });
+      setCaret(nextLength);
+      setActiveIndex(0);
+      setClosedToken(null);
+      focusAtEnd(nextLength);
+    },
+  }));
   const botMemberCount = props.members.filter((member) => member.kind === "bot").length;
   const noticeContextKey = roomNoticeContextKey({
     roomId: props.roomId,
@@ -170,11 +227,11 @@ export function RoomComposer(props: {
   };
 
   return (
-    <div className="relative flex shrink-0 flex-col gap-2 border-t border-border/60 p-3">
+    <div className="relative flex shrink-0 flex-col gap-1.5 px-4 pt-1 pb-3">
       {candidates.length > 0 ? (
         <ul
           aria-label={gt`Room members to mention`}
-          className="absolute inset-x-3 bottom-full z-20 mb-1 max-h-56 overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg"
+          className="absolute inset-x-4 bottom-full z-20 mb-1 max-h-56 overflow-y-auto rounded-lg border bg-popover p-1 shadow-lg"
         >
           {candidates.map((candidate) => (
             <li key={`${candidate.kind}:${candidate.name}`}>
@@ -194,10 +251,10 @@ export function RoomComposer(props: {
           ))}
         </ul>
       ) : null}
-      <div className="flex min-w-0 items-end gap-2">
-        <Textarea
+      <div className="flex flex-col gap-1.5 rounded-2xl border border-border/80 bg-card/80 px-3 py-2 shadow-xs transition-colors focus-within:border-ring/50">
+        <textarea
           ref={textareaRef}
-          className="min-w-0 flex-1"
+          className="max-h-40 min-w-0 w-full resize-none bg-transparent text-sm leading-5.5 text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
           rows={2}
           value={draft}
           disabled={!props.canPost}
@@ -214,34 +271,44 @@ export function RoomComposer(props: {
           onKeyDown={onKeyDown}
           onKeyUp={(event) => setCaret(event.currentTarget.selectionStart)}
         />
-        <Button
-          size="sm"
-          onClick={() => void send()}
-          disabled={!props.canPost || sending || draft.trim().length === 0}
-        >
-          <T>Send</T>
-        </Button>
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 truncate text-3xs text-muted-foreground">
+            {props.replyPolicy === "all" ? (
+              <T>All bots reply</T>
+            ) : (
+              <T>Use @name or @everyone to mention</T>
+            )}
+          </span>
+          <Button
+            size="compact"
+            onClick={() => void send()}
+            disabled={!props.canPost || sending || draft.trim().length === 0}
+          >
+            <SendIcon aria-hidden="true" />
+            <T>Send</T>
+          </Button>
+        </div>
       </div>
       {error !== null ? (
-        <p role="alert" className="text-sm text-destructive">
+        <p role="alert" className="px-1 text-sm text-destructive">
           {error}
         </p>
       ) : null}
       {roomEmptyMentionNoticeVisible(currentNoticeState, noticeContextKey) ? (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="px-1 text-xs text-muted-foreground">
           <T>No member was mentioned. Add @member or @everyone to wake a bot.</T>
         </p>
       ) : null}
       {props.archived ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="px-1 text-xs text-muted-foreground">
           <T>This room is archived. Restore it to post again.</T>
         </p>
       ) : props.legacy === true ? (
-        <p role="status" className="text-xs text-muted-foreground">
+        <p role="status" className="px-1 text-xs text-muted-foreground">
           <T>This room is not bound to a project yet. Bind it to a project before continuing.</T>
         </p>
       ) : props.paused ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="px-1 text-xs text-muted-foreground">
           <T>This room is stopped. Replying resumes it.</T>
         </p>
       ) : null}

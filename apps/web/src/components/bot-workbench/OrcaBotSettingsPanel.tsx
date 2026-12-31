@@ -1,9 +1,11 @@
 import {
+  roomProjectBinding,
   type Bot,
   type EnvironmentId,
   type RoomMemberHealth,
   type RoomSummary,
 } from "@n9tools/contracts";
+import { roomInstanceMembers } from "@n9tools/client-runtime/state/rooms";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
@@ -15,11 +17,9 @@ import {
   ChevronRightIcon,
   CpuIcon,
   FolderIcon,
-  PlayIcon,
   PlusIcon,
   RefreshCwIcon,
   ShieldIcon,
-  SquareIcon,
   Trash2Icon,
   UsersIcon,
 } from "lucide-react";
@@ -28,10 +28,18 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { requestConfirmDialog } from "../../confirmDialog";
 import { useOwnerWindow } from "../../lib/ownerWindow";
 import { cn } from "../../lib/utils";
+import { useEnvironmentQuery } from "../../state/query";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { BotMemoryEditor } from "../rooms/BotMemoryEditor";
-import { botEnvironment } from "../rooms/roomAtoms";
+import { MemberInstanceEditor } from "../rooms/MemberInstanceEditor";
+import { RoomFoldersSection } from "../rooms/RoomFoldersSection";
+import { RoomHeartbeatEditor } from "../rooms/RoomHeartbeatEditor";
+import { RoomOrchestrationSection } from "../rooms/RoomOrchestrationSection";
+import { RoomPinsEditor } from "../rooms/RoomPinsEditor";
+import { RoomScheduledTasksSection } from "../rooms/RoomScheduledTasksSection";
+import { botEnvironment, botTemplateEnvironment } from "../rooms/roomAtoms";
 import { roomCommandFailure } from "../rooms/roomCommandResult";
+import { roomContextEnvironment } from "../rooms/roomContextAtoms";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Textarea } from "../ui/textarea";
@@ -609,7 +617,133 @@ export function OrcaBotSettingsPanel(props: {
   );
 }
 
+function ConnectedGroupSettingsSections(props: {
+  readonly environmentId: EnvironmentId;
+  readonly summary: RoomSummary;
+  readonly highlightMemberId?: string | undefined;
+  readonly canEdit: boolean;
+}) {
+  const { environmentId, summary } = props;
+  const contextQuery = useEnvironmentQuery(
+    roomContextEnvironment.context({ environmentId, input: { roomId: summary.room.id } }),
+  );
+  const templatesQuery = useEnvironmentQuery(
+    botTemplateEnvironment.list({ environmentId, input: {} }),
+  );
+  const templateById = new Map(
+    (templatesQuery.data?.templates ?? []).map((template) => [template.templateId, template]),
+  );
+  const instanceMembers = roomInstanceMembers(summary.members);
+  const hostName = summary.members.find((member) => member.kind === "human")?.name ?? "";
+  const overview = contextQuery.data;
+  const status = overview !== null ? "ready" : contextQuery.error === null ? "loading" : "failed";
+  const projectBound = roomProjectBinding(summary.room) === "project";
+  const canEditMembers = props.canEdit && projectBound;
+  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(
+    props.highlightMemberId ?? null,
+  );
+
+  return (
+    <>
+      <div className="overflow-hidden rounded-lg bg-foreground/[0.035] [&>section]:border-b-0">
+        <RoomFoldersSection
+          environmentId={environmentId}
+          room={summary.room}
+          canEdit={props.canEdit}
+        />
+      </div>
+      <div className="overflow-hidden rounded-lg bg-foreground/[0.035] [&>section]:border-b-0">
+        <RoomOrchestrationSection
+          environmentId={environmentId}
+          room={summary.room}
+          members={instanceMembers}
+          canEdit={props.canEdit}
+        />
+      </div>
+      <div className="overflow-hidden rounded-lg bg-foreground/[0.035] [&>section]:border-b-0">
+        <RoomPinsEditor
+          environmentId={environmentId}
+          roomId={summary.room.id}
+          board={overview?.pins ?? null}
+          status={status}
+          authorName={hostName}
+          canEdit={props.canEdit}
+        />
+      </div>
+      <div className="overflow-hidden rounded-lg bg-foreground/[0.035] [&>section]:border-b-0">
+        <RoomScheduledTasksSection environmentId={environmentId} roomId={summary.room.id} />
+      </div>
+      {instanceMembers.length > 0 ? (
+        <SettingsInsetGroup title={<T>Member settings & heartbeats</T>}>
+          {instanceMembers.map((member) => {
+            const expanded =
+              expandedMemberId === member.memberId || props.highlightMemberId === member.memberId;
+            return (
+              <div
+                key={member.memberId}
+                data-member-editor-id={member.memberId}
+                className="flex flex-col"
+              >
+                <button
+                  type="button"
+                  aria-expanded={expanded}
+                  className={cn(
+                    "flex min-h-9 w-full min-w-0 cursor-pointer items-center gap-2.5 px-3 py-1.5 text-start outline-none transition-colors hover:bg-accent/60 focus-visible:bg-accent/60",
+                    props.highlightMemberId === member.memberId && "bg-accent/70",
+                  )}
+                  onClick={() =>
+                    setExpandedMemberId((current) =>
+                      current === member.memberId ? null : member.memberId,
+                    )
+                  }
+                >
+                  <OrcaBotAvatar
+                    id={member.sourceBotId ?? member.botId ?? member.memberId}
+                    name={member.name}
+                    className="size-4 shrink-0 rounded-full text-4xs"
+                  />
+                  <span className="min-w-0 flex-1 truncate font-medium text-sm">{member.name}</span>
+                  <ChevronRightIcon
+                    className={cn(
+                      "size-3.5 shrink-0 text-muted-foreground transition-transform",
+                      expanded && "rotate-90",
+                    )}
+                    aria-hidden="true"
+                  />
+                </button>
+                {expanded ? (
+                  <div className="flex flex-col gap-3 border-t border-border/60 px-3 py-3">
+                    <MemberInstanceEditor
+                      environmentId={environmentId}
+                      roomId={summary.room.id}
+                      room={summary.room}
+                      member={member}
+                      template={
+                        member.templateId === undefined
+                          ? null
+                          : (templateById.get(member.templateId) ?? null)
+                      }
+                      canEdit={canEditMembers}
+                    />
+                    <RoomHeartbeatEditor
+                      environmentId={environmentId}
+                      roomId={summary.room.id}
+                      member={member}
+                      canEdit={canEditMembers}
+                    />
+                  </div>
+                ) : null}
+              </div>
+            );
+          })}
+        </SettingsInsetGroup>
+      ) : null}
+    </>
+  );
+}
+
 export function OrcaGroupSettingsPanel(props: {
+  readonly environmentId?: EnvironmentId | undefined;
   readonly summary: RoomSummary;
   readonly highlightMemberId?: string | undefined;
   readonly canOperate: boolean;
@@ -619,7 +753,6 @@ export function OrcaGroupSettingsPanel(props: {
   readonly onBack: () => void;
   readonly onAddMember: () => void;
   readonly onOpenMember: (memberId: string, botId: string | null) => void;
-  readonly onTogglePause: () => void;
   readonly onToggleArchive: () => void;
   readonly onDeleteRoom: () => void;
 }) {
@@ -720,29 +853,16 @@ export function OrcaGroupSettingsPanel(props: {
           )}
         </SettingsInsetGroup>
 
-        <SettingsInsetGroup title={<T>Controls</T>}>
-          {archived ? null : (
-            <SettingsInsetRow
-              icon={
-                summary.state.paused ? (
-                  <PlayIcon aria-hidden="true" />
-                ) : (
-                  <SquareIcon aria-hidden="true" />
-                )
-              }
-              title={summary.state.paused ? <T>Resume group</T> : <T>Stop group</T>}
-              end={
-                <Button
-                  size="compact"
-                  variant="outline"
-                  disabled={!props.canOperate}
-                  onClick={props.onTogglePause}
-                >
-                  {summary.state.paused ? <T>Resume</T> : <T>Stop</T>}
-                </Button>
-              }
-            />
-          )}
+        {props.environmentId === undefined ? null : (
+          <ConnectedGroupSettingsSections
+            environmentId={props.environmentId}
+            summary={summary}
+            highlightMemberId={props.highlightMemberId}
+            canEdit={props.canOperate && !archived}
+          />
+        )}
+
+        <SettingsInsetGroup title={<T>Danger zone</T>}>
           <SettingsInsetRow
             icon={
               archived ? (

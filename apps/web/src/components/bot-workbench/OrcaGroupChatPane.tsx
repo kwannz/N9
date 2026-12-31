@@ -23,10 +23,11 @@ import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { part, plural, T, useGT } from "gt-react";
 import {
+  ArrowDownIcon,
   ArrowUpRightIcon,
   CheckIcon,
-  PlayIcon,
-  PlusIcon,
+  CopyIcon,
+  ReplyIcon,
   RotateCcwIcon,
   ShieldIcon,
   SquareIcon,
@@ -39,7 +40,7 @@ import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { RelativeTime } from "../RelativeTime";
-import { RoomComposer } from "../rooms/RoomComposer";
+import { RoomComposer, type RoomComposerHandle } from "../rooms/RoomComposer";
 import { RoomHandoffCapsule } from "../rooms/RoomHandoffCapsule";
 import { fetchTimelineIncrement, roomEnvironment } from "../rooms/roomAtoms";
 import { roomCommandFailure } from "../rooms/roomCommandResult";
@@ -54,10 +55,19 @@ import {
   type OptimisticRoomMessage,
 } from "../rooms/roomTimeline.logic";
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { OrcaBotAvatar } from "./OrcaBotAvatar";
-import { activeRoomBotMembers } from "./useOrcaWorkbenchData";
 
 const ALWAYS_ALLOWED = Atom.make(true);
+
+async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    return false;
+  }
+}
 
 interface RoomTimelineTail {
   readonly roomId: RoomId;
@@ -119,7 +129,7 @@ export function OrcaGroupChatPane(props: {
   readonly roomId: RoomId;
   readonly summary: RoomSummary | null;
   readonly onOpenThread: (threadId: ThreadId) => void;
-  readonly onAddMember: () => void;
+  readonly onRegisterComposer?: ((handle: RoomComposerHandle | null) => void) | undefined;
 }) {
   const gt = useGT();
   const timelineQuery = useEnvironmentQuery(
@@ -132,16 +142,12 @@ export function OrcaGroupChatPane(props: {
   const fetchIncrement = useAtomCommand(fetchTimelineIncrement, { reportFailure: false });
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending, { reportFailure: false });
   const stopRoom = useAtomCommand(roomEnvironment.stop, { reportFailure: false });
-  const resumeRoom = useAtomCommand(roomEnvironment.resume, { reportFailure: false });
 
   const canOperate = useAtomValue(
     roomEnvironment.postMessage.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
   const canAcceptPending = useAtomValue(
     roomEnvironment.acceptPending.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
-  );
-  const canInstantiate = useAtomValue(
-    roomEnvironment.instantiateMember.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
   );
 
   const { dismissed, dismiss, restore } = useDismissedRoomProposals();
@@ -150,11 +156,30 @@ export function OrcaGroupChatPane(props: {
   const [actionError, setActionError] = useState<string | null>(null);
   const [actionBusy, setActionBusy] = useState(false);
   const [tail, setTail] = useState<RoomTimelineTail | null>(null);
+  const [scrolledAway, setScrolledAway] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
 
   const scrollRef = useRef<HTMLDivElement | null>(null);
+  const composerRef = useRef<RoomComposerHandle | null>(null);
   const pinnedToBottom = useRef(true);
   const incrementInFlight = useRef(false);
   const pendingIncrement = useRef(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const registerComposer = props.onRegisterComposer;
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- exposes composer handle to parent shell for terminal context insertion
+  useEffect(() => {
+    if (registerComposer === undefined) return;
+    registerComposer(composerRef.current);
+    return () => registerComposer(null);
+  }, [registerComposer]);
+
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears pending clipboard feedback timer on unmount
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const timeline = timelineQuery.data ?? null;
   const tailCurrent = tail !== null && tail.roomId === props.roomId;
@@ -181,7 +206,6 @@ export function OrcaGroupChatPane(props: {
     };
   }, [props.roomId, serverItems, timelineQuery.dataUpdatedAt]);
 
-  const botMembers = activeRoomBotMembers(members);
   const activitySignature = roomTimelineSignature(snapshot, members);
 
   const loadIncrement = async (): Promise<boolean> => {
@@ -295,6 +319,17 @@ export function OrcaGroupChatPane(props: {
   );
   const transcriptItems = displayItems.filter((item) => item.type !== "proposal");
 
+  const handleCopyMessage = (id: string, text: string) => {
+    void copyTextToClipboard(text).then((ok) => {
+      if (!ok) return;
+      setCopiedId(id);
+      if (copyTimerRef.current !== null) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        setCopiedId((current) => (current === id ? null : current));
+      }, 1500);
+    });
+  };
+
   const handleApproveProposal = async (deliveryId: RoomTimelineItem & { type: "proposal" }) => {
     if (!canAcceptPending || actionBusy) return;
     setActionBusy(true);
@@ -313,16 +348,26 @@ export function OrcaGroupChatPane(props: {
     timelineQuery.refresh();
   };
 
-  const handleTogglePause = async () => {
+  const handleStopRun = async () => {
     if (!canOperate || archived || actionBusy) return;
     setActionBusy(true);
     setActionError(null);
-    const result = state.paused
-      ? await resumeRoom({ environmentId: props.environmentId, input: { roomId: props.roomId } })
-      : await stopRoom({ environmentId: props.environmentId, input: { roomId: props.roomId } });
+    const result = await stopRoom({
+      environmentId: props.environmentId,
+      input: { roomId: props.roomId },
+    });
     setActionBusy(false);
     const failure = roomCommandFailure(result);
     if (failure !== null) setActionError(failure);
+  };
+
+  const handleJumpToLatest = () => {
+    const node = scrollRef.current;
+    if (node !== null) {
+      node.scrollTop = node.scrollHeight;
+    }
+    pinnedToBottom.current = true;
+    setScrolledAway(false);
   };
 
   const handlePostStart = (text: string): string => {
@@ -351,6 +396,7 @@ export function OrcaGroupChatPane(props: {
       },
     ]);
     pinnedToBottom.current = true;
+    setScrolledAway(false);
     return localId;
   };
 
@@ -379,75 +425,11 @@ export function OrcaGroupChatPane(props: {
     );
   };
 
-  const workingMembers = botMembers.filter((member) => {
-    const status = memberLiveStatus(member, snapshot);
-    return status === "working" || status === "attention";
-  });
-
   return (
-    <div data-testid="orca-group-chat-pane" className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="flex shrink-0 items-center justify-between gap-2 border-b border-border/60 px-4 py-1.5">
-        <div className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          {archived ? (
-            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-3xs font-medium text-muted-foreground">
-              <T>Archived</T>
-            </span>
-          ) : state.paused ? (
-            <span className="shrink-0 rounded-full bg-muted px-2 py-0.5 text-3xs font-medium text-muted-foreground">
-              <T>Stopped</T>
-            </span>
-          ) : workingMembers.length > 0 ? (
-            <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.05] px-2 py-0.5 text-3xs font-medium text-foreground">
-              <span className="size-1.5 rounded-full bg-agent-working" aria-hidden="true" />
-              {gt`${{ count: workingMembers.length }} working`}
-            </span>
-          ) : (
-            <span className="truncate">
-              {gt`${plural(
-                { count: botMembers.length },
-                {
-                  one: part`${{ count: botMembers.length }} member`,
-                  other: part`${{ count: botMembers.length }} members`,
-                },
-              )}`}
-            </span>
-          )}
-        </div>
-        <div className="flex shrink-0 items-center gap-1">
-          {!archived && !legacyRoom ? (
-            <Button
-              size="compact"
-              variant="ghost"
-              disabled={!canInstantiate}
-              onClick={props.onAddMember}
-            >
-              <PlusIcon aria-hidden="true" />
-              <T>Add member</T>
-            </Button>
-          ) : null}
-          {!archived ? (
-            <Button
-              size="compact"
-              variant="ghost"
-              disabled={!canOperate || actionBusy || (state.paused && legacyRoom)}
-              onClick={() => void handleTogglePause()}
-            >
-              {state.paused ? (
-                <>
-                  <PlayIcon aria-hidden="true" />
-                  <T>Resume</T>
-                </>
-              ) : (
-                <>
-                  <SquareIcon aria-hidden="true" />
-                  <T>Stop</T>
-                </>
-              )}
-            </Button>
-          ) : null}
-        </div>
-      </div>
-
+    <div
+      data-testid="orca-group-chat-pane"
+      className="relative flex min-h-0 min-w-0 flex-1 flex-col"
+    >
       {actionError === null ? null : (
         <div className="border-b border-destructive/30 bg-destructive/5 px-4 py-1.5 text-xs text-destructive">
           <p role="alert">{actionError}</p>
@@ -459,10 +441,12 @@ export function OrcaGroupChatPane(props: {
         className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto px-4"
         onScroll={(event) => {
           const el = event.currentTarget;
-          pinnedToBottom.current = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+          const pinned = el.scrollHeight - el.scrollTop - el.clientHeight < 64;
+          pinnedToBottom.current = pinned;
+          setScrolledAway((current) => (current === !pinned ? current : !pinned));
         }}
       >
-        <div className="mx-auto flex w-full max-w-[var(--chat-content-max-width)] flex-1 flex-col space-y-5 py-6">
+        <div className="mx-auto flex w-full max-w-[var(--chat-content-max-width)] flex-1 flex-col space-y-6 py-6">
           {transcriptItems.length === 0 ? (
             <div className="my-auto flex flex-col items-center gap-2 py-12 text-center">
               <p className="font-medium text-sm text-foreground">{room.name}</p>
@@ -476,11 +460,9 @@ export function OrcaGroupChatPane(props: {
                 return (
                   <div
                     key={roomTimelineItemIdentity(item)}
-                    className="flex items-center justify-center py-1"
+                    className="flex items-center justify-center py-0.5"
                   >
-                    <span className="rounded-full bg-foreground/[0.04] px-3 py-1 text-xs text-muted-foreground">
-                      {item.text}
-                    </span>
+                    <span className="text-center text-xs text-muted-foreground">{item.text}</span>
                   </div>
                 );
               }
@@ -489,50 +471,69 @@ export function OrcaGroupChatPane(props: {
                 return (
                   <div
                     key={roomTimelineItemIdentity(item)}
-                    className="flex items-start gap-2.5 rounded-xl bg-foreground/[0.03] px-3.5 py-2.5"
+                    data-testid="orca-group-status-post"
+                    className="flex min-w-0 items-center gap-2 py-0.5 text-xs text-muted-foreground"
                   >
                     <OrcaBotAvatar
                       id={authorMemberId(item.author)}
                       name={item.author.name}
-                      className="mt-0.5 size-6 rounded-md text-3xs"
+                      className="size-4 shrink-0 rounded-full text-4xs"
                     />
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-center gap-2">
-                        <span className="font-medium text-xs text-foreground">
-                          {item.author.name}
-                        </span>
-                        <span className="text-3xs text-muted-foreground">
-                          <RelativeTime timestamp={item.createdAt} />
-                        </span>
-                      </div>
-                      <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-5 text-muted-foreground">
-                        {item.text}
-                      </p>
-                    </div>
-                  </div>
-                );
-              }
-
-              if (item.type === "message" && item.author.kind === "human") {
-                return (
-                  <div
-                    key={`msg:${item.messageId}`}
-                    data-testid="orca-group-owner-message"
-                    className="flex flex-col items-end gap-1"
-                  >
-                    <div className="max-w-[85%] rounded-2xl bg-message px-4 py-2.5 text-message-foreground">
-                      <p className="whitespace-pre-wrap break-words text-sm leading-6">
-                        {item.text}
-                      </p>
-                    </div>
-                    <span className="px-1 text-3xs text-muted-foreground">
-                      {item.author.name} · <RelativeTime timestamp={item.createdAt} />
+                    <span className="shrink-0 font-medium text-foreground/80">
+                      {item.author.name}
+                    </span>
+                    <span className="min-w-0 flex-1 truncate">{item.text}</span>
+                    <span className="shrink-0 text-3xs tabular-nums">
+                      <RelativeTime timestamp={item.createdAt} />
                     </span>
                   </div>
                 );
               }
 
+              if (item.type === "message" && item.author.kind === "human") {
+                const msgKey = `msg:${item.messageId}`;
+                const copied = copiedId === msgKey;
+                return (
+                  <div
+                    key={msgKey}
+                    data-testid="orca-group-owner-message"
+                    className="group/owner-msg flex flex-col items-end gap-1"
+                  >
+                    <div className="max-w-[80%] rounded-2xl bg-message px-3.5 py-2.5 text-message-foreground">
+                      <p className="whitespace-pre-wrap break-words text-sm leading-6">
+                        {item.text}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-1 px-1 text-3xs text-muted-foreground opacity-0 transition-opacity group-hover/owner-msg:opacity-100 group-focus-within/owner-msg:opacity-100">
+                      <span>
+                        {item.author.name} · <RelativeTime timestamp={item.createdAt} />
+                      </span>
+                      <SharedTooltipTrigger
+                        label={copied ? gt`Copied` : gt`Copy message`}
+                        side="bottom"
+                        render={
+                          <Button
+                            size="icon-micro"
+                            variant="ghost"
+                            aria-label={gt`Copy message`}
+                            onClick={() => handleCopyMessage(msgKey, item.text)}
+                          />
+                        }
+                      >
+                        {copied ? (
+                          <CheckIcon aria-hidden="true" />
+                        ) : (
+                          <CopyIcon aria-hidden="true" />
+                        )}
+                      </SharedTooltipTrigger>
+                    </div>
+                  </div>
+                );
+              }
+
               if (item.type === "message") {
+                const msgKey = `msg:${item.messageId}`;
+                const copied = copiedId === msgKey;
                 const member = resolveAuthorMember(item.author, members);
                 const liveStatus =
                   member === undefined ? "idle" : memberLiveStatus(member, snapshot);
@@ -540,21 +541,21 @@ export function OrcaGroupChatPane(props: {
 
                 return (
                   <div
-                    key={`msg:${item.messageId}`}
+                    key={msgKey}
                     data-testid="orca-group-bot-turn"
-                    className="flex flex-col gap-2"
+                    className="group/bot-turn flex flex-col gap-2"
                   >
-                    <div className="flex items-center gap-2">
+                    <div className="flex min-h-8 items-center gap-2 border-b border-border/60 pb-1.5">
                       <OrcaBotAvatar
                         id={authorMemberId(item.author)}
                         name={item.author.name}
-                        className="size-6 rounded-md text-3xs"
+                        className="size-6 shrink-0 rounded-md text-3xs"
                       />
-                      <span className="font-semibold text-sm text-foreground">
+                      <span className="truncate font-semibold text-sm text-foreground">
                         {item.author.name}
                       </span>
                       {liveStatus === "working" ? (
-                        <span className="inline-flex items-center gap-1 text-xs text-agent-working-text">
+                        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-agent-working-text">
                           <span
                             className="size-1.5 rounded-full bg-agent-working"
                             aria-hidden="true"
@@ -562,7 +563,7 @@ export function OrcaGroupChatPane(props: {
                           <T>Working</T>
                         </span>
                       ) : liveStatus === "attention" ? (
-                        <span className="inline-flex items-center gap-1 text-xs text-agent-question-text">
+                        <span className="inline-flex shrink-0 items-center gap-1 text-xs text-agent-question-text">
                           <span
                             className="size-1.5 rounded-full bg-agent-question"
                             aria-hidden="true"
@@ -570,25 +571,76 @@ export function OrcaGroupChatPane(props: {
                           <T>Needs you</T>
                         </span>
                       ) : null}
-                      <span className="text-3xs text-muted-foreground">
+                      <span className="shrink-0 text-3xs text-muted-foreground tabular-nums">
                         <RelativeTime timestamp={item.createdAt} />
                       </span>
-                      {openable ? (
-                        <Button
-                          size="micro"
-                          variant="ghost"
-                          className="ml-auto"
-                          onClick={() => props.onOpenThread(item.threadId)}
+                      <div className="ml-auto flex shrink-0 items-center gap-0.5">
+                        {liveStatus === "working" && canOperate && !archived ? (
+                          <SharedTooltipTrigger
+                            label={gt`Stop ${{ name: item.author.name }}`}
+                            side="bottom"
+                            render={
+                              <Button
+                                size="icon-micro"
+                                variant="ghost"
+                                disabled={actionBusy}
+                                aria-label={gt`Stop ${{ name: item.author.name }}`}
+                                onClick={() => void handleStopRun()}
+                              />
+                            }
+                          >
+                            <SquareIcon aria-hidden="true" />
+                          </SharedTooltipTrigger>
+                        ) : null}
+                        <SharedTooltipTrigger
+                          label={gt`Reply to ${{ name: item.author.name }}`}
+                          side="bottom"
+                          render={
+                            <Button
+                              size="micro"
+                              variant="ghost"
+                              disabled={!canOperate || archived || legacyRoom}
+                              onClick={() => composerRef.current?.insertMention(item.author.name)}
+                            />
+                          }
                         >
-                          <ArrowUpRightIcon aria-hidden="true" />
-                          <T>Thread</T>
-                        </Button>
-                      ) : null}
+                          <ReplyIcon aria-hidden="true" />
+                          <T>Reply</T>
+                        </SharedTooltipTrigger>
+                        {openable ? (
+                          <Button
+                            size="micro"
+                            variant="ghost"
+                            onClick={() => props.onOpenThread(item.threadId)}
+                          >
+                            <ArrowUpRightIcon aria-hidden="true" />
+                            <T>Thread</T>
+                          </Button>
+                        ) : null}
+                        <span className="inline-flex opacity-0 transition-opacity group-hover/bot-turn:opacity-100 group-focus-within/bot-turn:opacity-100">
+                          <SharedTooltipTrigger
+                            label={copied ? gt`Copied` : gt`Copy message`}
+                            side="bottom"
+                            render={
+                              <Button
+                                size="icon-micro"
+                                variant="ghost"
+                                aria-label={gt`Copy message`}
+                                onClick={() => handleCopyMessage(msgKey, item.text)}
+                              />
+                            }
+                          >
+                            {copied ? (
+                              <CheckIcon aria-hidden="true" />
+                            ) : (
+                              <CopyIcon aria-hidden="true" />
+                            )}
+                          </SharedTooltipTrigger>
+                        </span>
+                      </div>
                     </div>
-                    <div className="rounded-xl bg-foreground/[0.035] px-4 py-3 inset-ring inset-ring-border/70 dark:bg-muted/60">
-                      <p className="whitespace-pre-wrap break-words text-sm leading-6 text-foreground">
-                        {item.text}
-                      </p>
+                    <div className="min-w-0 px-0.5 text-sm leading-relaxed text-foreground">
+                      <p className="whitespace-pre-wrap break-words">{item.text}</p>
                     </div>
                   </div>
                 );
@@ -600,10 +652,23 @@ export function OrcaGroupChatPane(props: {
         </div>
       </div>
 
+      {scrolledAway && transcriptItems.length > 0 ? (
+        <div className="pointer-events-none mx-auto -mt-9 mb-2 flex w-full max-w-[var(--chat-content-max-width)] justify-center px-4">
+          <span className="pointer-events-auto inline-flex rounded-lg shadow-sm">
+            <Button size="compact" variant="secondary" onClick={handleJumpToLatest}>
+              <ArrowDownIcon aria-hidden="true" />
+              <T>Jump to latest</T>
+            </Button>
+          </span>
+        </div>
+      ) : null}
+
       {visibleProposals.length > 0 || dismissedProposals.length > 0 ? (
         <div
+          tabIndex={-1}
           data-testid="orca-group-approval-dock"
-          className="mx-auto mb-1 flex w-full max-w-[var(--chat-content-max-width)] shrink-0 flex-col gap-1.5 px-4"
+          data-room-approval-dock={props.roomId}
+          className="mx-auto mb-1 flex w-full max-w-[var(--chat-content-max-width)] shrink-0 flex-col gap-1.5 px-4 outline-none focus-visible:ring-1 focus-visible:ring-inset focus-visible:ring-ring"
         >
           {visibleProposals.map((item) => {
             const targetName =
@@ -684,6 +749,7 @@ export function OrcaGroupChatPane(props: {
 
       <div className="mx-auto w-full max-w-[var(--chat-content-max-width)] shrink-0">
         <RoomComposer
+          composerRef={composerRef}
           environmentId={props.environmentId}
           roomId={props.roomId}
           members={members}

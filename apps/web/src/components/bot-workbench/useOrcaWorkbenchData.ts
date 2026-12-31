@@ -451,6 +451,7 @@ export function projectGroupWorkbenchData(input: {
   readonly dismissedProposals?: ReadonlySet<string>;
   readonly onOpenThread?: (threadId: ThreadId) => void;
   readonly onApproveProposal?: (deliveryId: string) => void | Promise<void>;
+  readonly onFocusProposal?: (deliveryId: string) => void;
   readonly now?: number;
 }): {
   readonly asks: WorkbenchNeedAsk[];
@@ -477,6 +478,9 @@ export function projectGroupWorkbenchData(input: {
       roomId: input.summary.room.id,
       title: `${pending.author.name} → ${target.name}`,
       detail: pending.text,
+      ...(input.onFocusProposal === undefined
+        ? {}
+        : { onInspect: () => input.onFocusProposal?.(pending.deliveryId) }),
       ...(input.onApproveProposal === undefined
         ? {}
         : {

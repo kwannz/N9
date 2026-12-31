@@ -1,10 +1,10 @@
-// 职责：顶栏里的三态分段控件（编程 / AgentBot (ANC) / 画布），较窄时只留图标与提示，手机宽度收成一个图标菜单。
+// 职责：顶栏里的双态分段控件（编程 / 画布），较窄时只留图标与提示，手机宽度收成一个图标菜单。
 // 边界：只显示当前模式并调用 switchWorkspaceMode；记忆与落点规则在 workspaceModeStore.ts。
 // 不变量：始终恰有一项按下；切换会换掉所在顶栏，用键盘切换时焦点跟到新顶栏的同一项上；宽窄按最近的 mode-header 容器判断。
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { msg, useGT, useMessages } from "gt-react";
-import { BotIcon, CodeIcon, ShapesIcon } from "lucide-react";
+import { CodeIcon, ShapesIcon } from "lucide-react";
 import { useEffect, useRef } from "react";
 
 import { shortcutLabelForCommand } from "../../keybindings";
@@ -22,13 +22,6 @@ export const WORKSPACE_MODE_OPTIONS = [
     title: msg("Switch to Coding"),
     Icon: CodeIcon,
     command: "workspaceMode.coding",
-  },
-  {
-    mode: "agentbot-anc",
-    label: msg("AgentBot (ANC)"),
-    title: msg("Switch to AgentBot (ANC)"),
-    Icon: BotIcon,
-    command: "workspaceMode.agentBot",
   },
   {
     mode: "canvas",
@@ -56,7 +49,8 @@ export function WorkspaceModeSwitcher({ mode }: { readonly mode: WorkspaceMode }
     focusNextSwitcher = false;
     rootRef.current?.querySelector<HTMLElement>("[data-pressed]")?.focus({ preventScroll: true });
   });
-  const current = WORKSPACE_MODE_OPTIONS.find((option) => option.mode === mode)!;
+  const current =
+    WORKSPACE_MODE_OPTIONS.find((option) => option.mode === mode) ?? WORKSPACE_MODE_OPTIONS[0];
   const pick = (value: unknown, event: Event) => {
     const next = WORKSPACE_MODE_OPTIONS.find((option) => option.mode === value);
     if (next === undefined || next.mode === mode) return;

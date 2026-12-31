@@ -1,19 +1,21 @@
-import { MessageId, RoomId, type EnvironmentId, type ThreadId } from "@n9tools/contracts";
+import {
+  MessageId,
+  RoomId,
+  roomProjectBinding,
+  type EnvironmentId,
+  type ThreadId,
+} from "@n9tools/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
 import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import {
-  ArchiveIcon,
-  ArchiveRestoreIcon,
   PanelRightCloseIcon,
   PanelRightOpenIcon,
   PlayIcon,
   PlusIcon,
-  RefreshCwIcon,
   SquareIcon,
-  Trash2Icon,
   XIcon,
 } from "lucide-react";
 import {
@@ -42,9 +44,10 @@ import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
 import { useDismissedRoomProposals } from "../rooms/roomDismissedProposals";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { Button } from "../ui/button";
-import { MenuItem, MenuSeparator } from "../ui/menu";
+import { Menu, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
+import { OrcaBotAvatar, OrcaGroupFaces } from "./OrcaBotAvatar";
 import { OrcaBotChatPane } from "./OrcaBotChatPane";
 import { OrcaBotSettingsPanel, OrcaGroupSettingsPanel } from "./OrcaBotSettingsPanel";
 import { OrcaGroupChatPane } from "./OrcaGroupChatPane";
@@ -102,6 +105,8 @@ function isEditableElement(target: EventTarget | null): boolean {
 
 export function OrcaWorkbenchShell(props: {
   readonly title: string;
+  readonly headerContent?: ReactNode;
+  readonly headerActions?: ReactNode;
   readonly center: ReactNode;
   readonly rightPanel: ReactNode;
   readonly defaultRightOpen?: boolean;
@@ -295,9 +300,16 @@ export function OrcaWorkbenchShell(props: {
         className="relative flex min-h-0 min-w-0 flex-1 flex-col"
       >
         <WorkspacePageHeader electron={isElectron} className="border-b border-border/60">
-          <h1 className="min-w-0 flex-1 truncate font-semibold text-sm text-foreground">
-            {props.title}
-          </h1>
+          {props.headerContent ?? (
+            <h1 className="min-w-0 flex-1 truncate font-semibold text-sm text-foreground">
+              {props.title}
+            </h1>
+          )}
+          {props.headerActions === undefined ? null : (
+            <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+              {props.headerActions}
+            </div>
+          )}
           <Button
             ref={toggleButtonRef}
             size="icon-sm"
@@ -456,15 +468,6 @@ function ConnectedBotWorkbench(props: {
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
   // Keep global failure reporting enabled on commands without a dedicated inline error surface.
   const acceptPending = useAtomCommand(roomEnvironment.acceptPending);
-  const rotateSession = useAtomCommand(botEnvironment.rotateSession);
-  const removeBot = useAtomCommand(botEnvironment.remove);
-
-  const canRotate = useAtomValue(
-    botEnvironment.rotateSession.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
-  );
-  const canRemove = useAtomValue(
-    botEnvironment.remove.permissionAtom?.(props.environmentId) ?? ALWAYS_ALLOWED,
-  );
 
   const scopeKey = `${props.environmentId}:${props.botId}:${props.initialRightView}`;
   const [panelState, setPanelState] = useState<{
@@ -613,24 +616,31 @@ function ConnectedBotWorkbench(props: {
     projected.asks.length +
     workbenchItemsNeedingOwner(projected.items, WORKBENCH_ITEM_DEFAULT_STALE_DAYS, now);
 
-  const handleSoftDelete = async () => {
-    if (!canRemove) return;
-    const confirmMessage =
-      activeRoomCount > 0
-        ? gt`Delete ${{ name: bot.name }}? Active runs will be stopped and this Bot will be removed from ${plural({ count: activeRoomCount }, { one: part`${{ count: activeRoomCount }} active room`, other: part`${{ count: activeRoomCount }} active rooms` })}. You can restore it later from the deleted Bots view.`
-        : gt`Delete ${{ name: bot.name }}? Active runs will be stopped. You can restore it later from the deleted Bots view.`;
-    const confirmed = await (requestConfirmDialog(
-      confirmMessage,
-      { variant: "destructive" },
-      ownerWindow,
-    ) ?? Promise.resolve(false));
-    if (!confirmed) return;
-    const result = await removeBot({
-      environmentId: props.environmentId,
-      input: { botId: bot.botId, mode: "soft", removeFromRooms: true },
-    });
-    if (result._tag === "Success") roomsQuery.refresh();
-  };
+  const botStatusLabel =
+    bot.status === "deleted"
+      ? gt`Deleted`
+      : needsYouCount > 0 && projected.workingCount > 0
+        ? gt`${{ needsYou: needsYouCount }} need you · ${{ working: projected.workingCount }} working`
+        : needsYouCount > 0
+          ? gt`${{ count: needsYouCount }} need you`
+          : projected.workingCount > 0
+            ? gt`Working`
+            : gt`Idle`;
+
+  const botHeaderContent = (
+    <div className="flex min-w-0 flex-1 items-center gap-2">
+      <OrcaBotAvatar
+        id={bot.botId}
+        name={bot.name}
+        avatar={resolveBotEffectiveAvatar(bot)}
+        className="size-6 shrink-0 rounded-md text-3xs"
+      />
+      <h1 className="min-w-0 truncate font-semibold text-sm text-foreground">{bot.name}</h1>
+      <span className="shrink-0 rounded-full bg-foreground/[0.05] px-2 py-0.5 text-3xs font-medium text-muted-foreground">
+        {botStatusLabel}
+      </span>
+    </div>
+  );
 
   const rightPanel =
     current.mode === "settings" ? (
@@ -658,12 +668,7 @@ function ConnectedBotWorkbench(props: {
     ) : (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-2 pr-2 pb-4 pl-3.5">
         <OrcaBotPanelHeader
-          botId={bot.botId}
-          name={bot.name}
-          avatar={resolveBotEffectiveAvatar(bot)}
           needsYouCount={needsYouCount}
-          workingCount={projected.workingCount}
-          deleted={bot.status === "deleted"}
           filter={
             <OrcaItemsFilterMenu
               filter={current.filter}
@@ -671,35 +676,6 @@ function ConnectedBotWorkbench(props: {
             />
           }
           onOpenSettings={() => updatePanel({ mode: "settings", selectedItemUid: null })}
-          moreMenuItems={
-            <>
-              <MenuItem
-                disabled={!canRotate || bot.status === "deleted"}
-                onClick={() =>
-                  void rotateSession({
-                    environmentId: props.environmentId,
-                    input: { botId: bot.botId },
-                  })
-                }
-              >
-                <RefreshCwIcon aria-hidden="true" />
-                <T>Rotate session</T>
-              </MenuItem>
-              {bot.status !== "deleted" ? (
-                <>
-                  <MenuSeparator />
-                  <MenuItem
-                    variant="destructive"
-                    disabled={!canRemove}
-                    onClick={() => void handleSoftDelete()}
-                  >
-                    <Trash2Icon aria-hidden="true" />
-                    <T>Delete bot</T>
-                  </MenuItem>
-                </>
-              ) : null}
-            </>
-          }
         />
         <div className="mt-2 flex flex-col gap-3.5">
           <OrcaItemsList
@@ -716,6 +692,7 @@ function ConnectedBotWorkbench(props: {
   return (
     <OrcaWorkbenchShell
       title={bot.name}
+      headerContent={botHeaderContent}
       defaultRightOpen
       initialCompactDrawerOpen={props.initialRightView === "settings"}
       drawerSyncKey={scopeKey}
@@ -767,7 +744,6 @@ function ConnectedGroupWorkbench(props: {
   const snapshot = useAtomValue(environmentSnapshotAtom(props.environmentId));
 
   // Keep global failure reporting enabled on commands without a dedicated inline error surface.
-  const acceptPending = useAtomCommand(roomEnvironment.acceptPending);
   const stopRoom = useAtomCommand(roomEnvironment.stop);
   const resumeRoom = useAtomCommand(roomEnvironment.resume);
   const archiveRoom = useAtomCommand(roomEnvironment.archive);
@@ -875,6 +851,7 @@ function ConnectedGroupWorkbench(props: {
   }
 
   const archived = summary.room.archivedAt !== null;
+  const legacyRoom = roomProjectBinding(summary.room) !== "project";
   const botById = new Map((botsQuery.data?.bots ?? []).map((bot) => [bot.botId, bot]));
   const members = activeRoomBotMembers(summary.members);
 
@@ -893,21 +870,21 @@ function ConnectedGroupWorkbench(props: {
     }
   };
 
+  const focusApprovalDock = () => {
+    const docks = ownerWindow.document.querySelectorAll<HTMLElement>("[data-room-approval-dock]");
+    const dock = [...docks].find((el) => el.dataset.roomApprovalDock === props.roomId) ?? null;
+    if (dock === null) return;
+    dock.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    dock.focus({ preventScroll: true });
+  };
+
   const projected = projectGroupWorkbenchData({
     summary,
     ledger,
     snapshot,
     dismissedProposals: dismissed,
     onOpenThread: openThread,
-    onApproveProposal: async (deliveryId) => {
-      const result = await acceptPending({
-        environmentId: props.environmentId,
-        input: { roomId: props.roomId, deliveryId: MessageId.make(deliveryId) },
-      });
-      if (result._tag === "Success") {
-        summaryQuery.refresh();
-      }
-    },
+    onFocusProposal: focusApprovalDock,
     now,
   });
 
@@ -1015,9 +992,111 @@ function ConnectedGroupWorkbench(props: {
     });
   };
 
+  const groupStatusLabel = archived
+    ? gt`Archived`
+    : summary.state.paused
+      ? gt`Stopped`
+      : needsYouCount > 0 && projected.workingCount > 0
+        ? gt`${{ needsYou: needsYouCount }} need you · ${{ working: projected.workingCount }} working`
+        : needsYouCount > 0
+          ? gt`${{ count: needsYouCount }} need you`
+          : projected.workingCount > 0
+            ? gt`${{ count: projected.workingCount }} working`
+            : gt`${plural(
+                { count: headerMembers.length },
+                {
+                  one: part`${{ count: headerMembers.length }} member`,
+                  other: part`${{ count: headerMembers.length }} members`,
+                },
+              )}`;
+
+  const groupHeaderContent = (
+    <div className="flex min-w-0 flex-1 items-center gap-2 [-webkit-app-region:no-drag]">
+      <Menu>
+        <MenuTrigger
+          aria-label={gt`Group members`}
+          className="flex shrink-0 cursor-pointer items-center justify-center rounded-full p-0.5 outline-hidden ring-ring transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
+        >
+          <OrcaGroupFaces
+            members={headerMembers}
+            fallbackName={summary.room.name}
+            slot={28}
+            ringClassName="ring-background"
+          />
+        </MenuTrigger>
+        <MenuPopup align="start">
+          <MenuGroupLabel>
+            <T>Members</T>
+          </MenuGroupLabel>
+          {headerMembers.length === 0 ? (
+            <MenuItem disabled>
+              <T>No bot members yet</T>
+            </MenuItem>
+          ) : (
+            headerMembers.map((member) => (
+              <MenuItem
+                key={member.memberId}
+                onClick={() => handleSelectMember(member.memberId, member.botId)}
+              >
+                <OrcaBotAvatar
+                  id={member.id}
+                  name={member.name}
+                  avatar={member.avatar}
+                  className="size-5 rounded-full text-3xs"
+                />
+                <span className="min-w-0 flex-1 truncate">{member.name}</span>
+                <span className="shrink-0 text-xs text-muted-foreground">{member.statusLabel}</span>
+              </MenuItem>
+            ))
+          )}
+          {!archived && !legacyRoom ? (
+            <>
+              <MenuSeparator />
+              <MenuItem disabled={!canInstantiate} onClick={() => setAddMemberOpen(true)}>
+                <PlusIcon aria-hidden="true" />
+                <T>Add member</T>
+              </MenuItem>
+            </>
+          ) : null}
+        </MenuPopup>
+      </Menu>
+      <h1 className="min-w-0 truncate font-semibold text-sm text-foreground">
+        {summary.room.name}
+      </h1>
+      <span className="inline-flex shrink-0 items-center gap-1 rounded-full bg-foreground/[0.05] px-2 py-0.5 text-3xs font-medium text-muted-foreground">
+        {projected.workingCount > 0 && !archived && !summary.state.paused ? (
+          <span className="size-1.5 rounded-full bg-agent-working" aria-hidden="true" />
+        ) : null}
+        {groupStatusLabel}
+      </span>
+    </div>
+  );
+
+  const groupHeaderActions = archived ? null : (
+    <Button
+      size="compact"
+      variant="ghost"
+      disabled={!canOperate || (summary.state.paused && legacyRoom)}
+      onClick={() => void handleTogglePause()}
+    >
+      {summary.state.paused ? (
+        <>
+          <PlayIcon aria-hidden="true" />
+          <T>Resume</T>
+        </>
+      ) : (
+        <>
+          <SquareIcon aria-hidden="true" />
+          <T>Stop</T>
+        </>
+      )}
+    </Button>
+  );
+
   const rightPanel =
     current.mode === "settings" ? (
       <OrcaGroupSettingsPanel
+        environmentId={props.environmentId}
         summary={summary}
         highlightMemberId={props.memberSettingsId}
         canOperate={canOperate}
@@ -1027,7 +1106,6 @@ function ConnectedGroupWorkbench(props: {
         onBack={handleCloseGroupSettings}
         onAddMember={() => setAddMemberOpen(true)}
         onOpenMember={handleSelectMember}
-        onTogglePause={() => void handleTogglePause()}
         onToggleArchive={() => void handleToggleArchive()}
         onDeleteRoom={() => void handleDeleteRoom()}
       />
@@ -1041,12 +1119,7 @@ function ConnectedGroupWorkbench(props: {
     ) : (
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto pt-2 pr-2 pb-4 pl-3.5">
         <OrcaGroupPanelHeader
-          name={summary.room.name}
-          members={headerMembers}
           needsYouCount={needsYouCount}
-          workingCount={projected.workingCount}
-          paused={summary.state.paused}
-          archived={archived}
           filter={
             <OrcaItemsFilterMenu
               filter={current.filter}
@@ -1054,58 +1127,7 @@ function ConnectedGroupWorkbench(props: {
               members={filterMembers}
             />
           }
-          onSelectMember={(member) => handleSelectMember(member.memberId, member.botId)}
           onOpenSettings={() => updatePanel({ mode: "settings", selectedItemUid: null })}
-          moreMenuItems={
-            <>
-              {!archived ? (
-                <MenuItem disabled={!canInstantiate} onClick={() => setAddMemberOpen(true)}>
-                  <PlusIcon aria-hidden="true" />
-                  <T>Add member</T>
-                </MenuItem>
-              ) : null}
-              {!archived ? (
-                <MenuItem disabled={!canOperate} onClick={() => void handleTogglePause()}>
-                  {summary.state.paused ? (
-                    <>
-                      <PlayIcon aria-hidden="true" />
-                      <T>Resume</T>
-                    </>
-                  ) : (
-                    <>
-                      <SquareIcon aria-hidden="true" />
-                      <T>Stop</T>
-                    </>
-                  )}
-                </MenuItem>
-              ) : null}
-              <MenuItem
-                disabled={archived ? !canUnarchive : !canArchive}
-                onClick={() => void handleToggleArchive()}
-              >
-                {archived ? (
-                  <>
-                    <ArchiveRestoreIcon aria-hidden="true" />
-                    <T>Restore</T>
-                  </>
-                ) : (
-                  <>
-                    <ArchiveIcon aria-hidden="true" />
-                    <T>Archive</T>
-                  </>
-                )}
-              </MenuItem>
-              <MenuSeparator />
-              <MenuItem
-                variant="destructive"
-                disabled={!canDelete}
-                onClick={() => void handleDeleteRoom()}
-              >
-                <Trash2Icon aria-hidden="true" />
-                <T>Delete permanently</T>
-              </MenuItem>
-            </>
-          }
         />
         <div className="mt-2 flex flex-col gap-3.5">
           <OrcaItemsList
@@ -1124,6 +1146,8 @@ function ConnectedGroupWorkbench(props: {
     <>
       <OrcaWorkbenchShell
         title={summary.room.name}
+        headerContent={groupHeaderContent}
+        headerActions={groupHeaderActions}
         defaultRightOpen
         initialCompactDrawerOpen={props.memberSettingsId !== undefined}
         drawerSyncKey={scopeKey}
@@ -1144,7 +1168,6 @@ function ConnectedGroupWorkbench(props: {
               roomId={props.roomId}
               summary={summary}
               onOpenThread={openThread}
-              onAddMember={() => setAddMemberOpen(true)}
             />
           )
         }

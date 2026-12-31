@@ -1,5 +1,4 @@
 import {
-  MessagesSquare,
   PanelBottomIcon,
   PanelRightIcon,
   SquareMenuIcon,
@@ -9,122 +8,24 @@ import {
 import { useGT } from "gt-react";
 import { memo, type ReactNode, useLayoutEffect, useRef } from "react";
 
-import { scopedThreadKey } from "@n9tools/client-runtime/environment";
-import type { ProjectId, ScopedThreadRef } from "@n9tools/contracts";
 import { cn } from "~/lib/utils";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { requestWorkspaceContentFocus } from "~/lib/workspaceFocus";
 
-import { useThreadShells } from "../../state/entities";
-import { useEnvironmentQueryData } from "../../state/query";
 import type { ThreadPanelPresentation } from "../../rightPanelLayout";
-import { useRoomsLabsEnabled } from "../rooms/roomLabs";
-import { roomEnvironment } from "../rooms/roomAtoms";
 import { PopoverCreateHandle, PopoverTrigger } from "../ui/popover";
 import { useMobileSidebarSheetMounted } from "../ui/sidebar";
 import { Toggle } from "../ui/toggle";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { preloadThreadTerminalDrawer } from "../PersistentThreadTerminals";
-import { preloadThreadN9BotsPanel } from "./rightPanelSurfacePreload";
-import {
-  pickHostThreadRoom,
-  preferredRoomIdForThread,
-  roomBotActivityStatus,
-  summarizeRoomBotActivity,
-} from "./threadN9BotsPanel.logic";
 
 /** Matches the right inset of `ThreadPanelHeaderControl`. */
 const THREAD_PANEL_HEADER_INSET_PX = 12;
-
-interface N9BotsHeaderControlProps {
-  readonly threadRef: ScopedThreadRef;
-  readonly projectId: ProjectId;
-  readonly open: boolean;
-  readonly onToggle: () => void;
-}
-
-/** Leaf header control: stays independent of ChatView so room/shell ticks never rerender the chat tree. */
-const N9BotsHeaderControl = memo(function N9BotsHeaderControl({
-  threadRef,
-  projectId,
-  open,
-  onToggle,
-}: N9BotsHeaderControlProps) {
-  const gt = useGT();
-  const roomsLabsEnabled = useRoomsLabsEnabled();
-  const rooms = useEnvironmentQueryData(
-    roomsLabsEnabled
-      ? roomEnvironment.list({ environmentId: threadRef.environmentId, input: {} })
-      : null,
-  );
-  const threadShells = useThreadShells(roomsLabsEnabled);
-  if (!roomsLabsEnabled) return null;
-  const projectRooms = (rooms?.rooms ?? []).filter(
-    (summary) =>
-      summary.room.projectId === projectId ||
-      summary.room.hostThreadId === threadRef.threadId ||
-      summary.members.some((member) => member.threadId === threadRef.threadId),
-  );
-  const hostRoom = pickHostThreadRoom(
-    projectRooms,
-    threadRef,
-    preferredRoomIdForThread(scopedThreadKey(threadRef)),
-  );
-  const environmentShells = threadShells.filter(
-    (shell) => shell.environmentId === threadRef.environmentId,
-  );
-  const activity = summarizeRoomBotActivity(hostRoom, environmentShells);
-  const status = roomBotActivityStatus(activity);
-  const badgeCount = activity.total;
-  return (
-    <SharedTooltipTrigger
-      render={<span className="flex shrink-0" data-n9-bots-toggle-wrapper />}
-      label={
-        badgeCount > 0
-          ? gt`Toggle N9 Bots side chat (${{ count: badgeCount }} active)`
-          : gt`Toggle N9 Bots side chat`
-      }
-      side="bottom"
-    >
-      <Toggle
-        className="relative shrink-0 [-webkit-app-region:no-drag]"
-        pressed={open}
-        onPointerEnter={preloadThreadN9BotsPanel}
-        onFocus={preloadThreadN9BotsPanel}
-        onPressedChange={onToggle}
-        aria-label={gt`Toggle N9 Bots side chat`}
-        data-n9-bots-toggle
-        variant="ghost"
-        size="sm"
-      >
-        <MessagesSquare className="size-4" />
-        {badgeCount > 0 ? (
-          <span
-            aria-hidden
-            className={cn(
-              "pointer-events-none absolute -top-0.5 -right-0.5 flex h-3.5 min-w-3.5 items-center justify-center rounded-full px-1 font-medium text-3xs tabular-nums",
-              status === "approval"
-                ? "bg-warning text-warning-foreground"
-                : "bg-info text-info-foreground",
-            )}
-          >
-            {badgeCount > 99 ? "99+" : badgeCount}
-          </span>
-        ) : null}
-      </Toggle>
-    </SharedTooltipTrigger>
-  );
-});
 
 export interface PanelLayoutControlsProps {
   showThreadPanelControl?: boolean;
   showTerminalControl?: boolean;
   showRightPanelControl?: boolean;
-  showN9BotsControl?: boolean;
-  n9BotsThreadRef?: ScopedThreadRef | null;
-  n9BotsProjectId?: ProjectId | null;
-  n9BotsOpen?: boolean;
-  onToggleN9Bots?: () => void;
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
@@ -145,11 +46,6 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   showThreadPanelControl = true,
   showTerminalControl = true,
   showRightPanelControl = true,
-  showN9BotsControl = false,
-  n9BotsThreadRef = null,
-  n9BotsProjectId = null,
-  n9BotsOpen = false,
-  onToggleN9Bots,
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
@@ -204,14 +100,6 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
       data-panel-layout-controls
     >
       {showThreadPanelControl ? threadPanelControl : null}
-      {showN9BotsControl && n9BotsThreadRef && n9BotsProjectId && onToggleN9Bots ? (
-        <N9BotsHeaderControl
-          threadRef={n9BotsThreadRef}
-          projectId={n9BotsProjectId}
-          open={n9BotsOpen}
-          onToggle={onToggleN9Bots}
-        />
-      ) : null}
       {showTerminalControl ? (
         <SharedTooltipTrigger
           render={<span className="flex shrink-0" />}
@@ -330,12 +218,7 @@ export function ThreadPanelHeaderControl(props: PanelLayoutControlsProps) {
       )}
       data-workspace-titlebar-controls
     >
-      <PanelLayoutControls
-        {...props}
-        showN9BotsControl={false}
-        showTerminalControl={false}
-        showRightPanelControl={false}
-      />
+      <PanelLayoutControls {...props} showTerminalControl={false} showRightPanelControl={false} />
     </div>
   );
 }

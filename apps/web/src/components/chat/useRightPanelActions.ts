@@ -200,17 +200,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "n9-bots");
   };
   const addN9BotsSurfaceStable = useStableCallback(addN9BotsSurface);
-  const toggleN9BotsSideChat = () => {
-    if (!activeThreadRef) return;
-    const store = useRightPanelStore.getState();
-    if (rightPanelOpen && activeRightPanelSurface?.kind === "n9-bots") {
-      store.setMaximized(activeThreadRef, false);
-      store.close(activeThreadRef);
-      return;
-    }
-    store.open(activeThreadRef, "n9-bots");
-  };
-  const toggleN9BotsSideChatStable = useStableCallback(toggleN9BotsSideChat);
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (needsDeviceSetup(readLoadedDeviceState(activeThreadRef.environmentId), serverSettings)) {
@@ -417,7 +406,6 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
-    toggleN9BotsSideChatStable,
     toggleThreadPanelStable,
   };
 }

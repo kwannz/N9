@@ -310,8 +310,7 @@ export const ChatHeader = memo(function ChatHeader({
       ref={breadcrumbContainerRef}
       className={cn(
         "@container/mode-header flex min-w-0 flex-1 items-center gap-2 sm:gap-3",
-        // AgentBot has no panel controls over the header's end.
-        workspaceMode === "agentbot-anc" ? undefined : rightPanelOpen ? "pr-10" : "pr-36",
+        rightPanelOpen ? "pr-10" : "pr-36",
       )}
       onContextMenu={handleHeaderContextMenu}
     >

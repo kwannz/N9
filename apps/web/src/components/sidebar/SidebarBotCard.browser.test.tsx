@@ -43,8 +43,6 @@ const section = {
 
 const functions = {
   onBackdrop: true,
-  onAddBot: () => {},
-  onNewRoom: () => {},
   buildReportUrl: () => "https://example.invalid",
   onUploadReport: () => Promise.reject(new Error("unused")),
 };
@@ -147,20 +145,10 @@ describe("SidebarBotCardView", () => {
 });
 
 describe("SidebarFunctionCardView", () => {
-  it("runs its actions and leaves out the ones the person may not use", async () => {
-    const onAddBot = vi.fn();
-    const onNewRoom = vi.fn();
-    await using screen = await render(
-      <SidebarFunctionCardView {...functions} onAddBot={onAddBot} onNewRoom={onNewRoom} />,
-    );
-    await userEvent.click(page.getByRole("button", { name: "Add bot" }));
-    expect(onAddBot).toHaveBeenCalledOnce();
-    await userEvent.click(page.getByRole("button", { name: "New room" }));
-    expect(onNewRoom).toHaveBeenCalledOnce();
-    await screen.rerender(
-      <SidebarFunctionCardView {...functions} onAddBot={null} onNewRoom={null} />,
-    );
+  it("renders only diagnostics upload without duplicate Add bot or New room buttons", async () => {
+    await using _screen = await render(<SidebarFunctionCardView {...functions} />);
     expect(page.getByRole("button", { name: "Add bot" }).elements()).toHaveLength(0);
+    expect(page.getByRole("button", { name: "New room" }).elements()).toHaveLength(0);
     await expect
       .element(page.getByRole("button", { name: "Report error to GitHub" }))
       .toBeVisible();

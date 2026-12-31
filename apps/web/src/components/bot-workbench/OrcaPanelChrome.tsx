@@ -1,11 +1,5 @@
-import { part, plural, T, useGT } from "gt-react";
-import {
-  ChevronDownIcon,
-  ChevronRightIcon,
-  ListFilterIcon,
-  MoreHorizontalIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { T, useGT } from "gt-react";
+import { ChevronDownIcon, ChevronRightIcon, ListFilterIcon, SettingsIcon } from "lucide-react";
 import { useId, type ReactNode } from "react";
 
 import { cn } from "../../lib/utils";
@@ -20,7 +14,6 @@ import {
   MenuTrigger,
 } from "../ui/menu";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
-import { OrcaBotAvatar, OrcaGroupFaces } from "./OrcaBotAvatar";
 import {
   isWorkbenchItemFilterOn,
   type WorkbenchItemFilter,
@@ -228,58 +221,24 @@ export function OrcaItemsFilterMenu(props: {
 }
 
 export function OrcaBotPanelHeader(props: {
-  readonly botId: string;
-  readonly name: string;
-  readonly avatar: string | null;
   readonly needsYouCount: number;
-  readonly workingCount: number;
-  readonly deleted?: boolean | undefined;
   readonly filter?: ReactNode | undefined;
   readonly onOpenSettings: () => void;
-  readonly moreMenuItems?: ReactNode | undefined;
 }) {
   const gt = useGT();
   const settingsLabel = gt`Bot settings`;
-  const moreLabel = gt`More`;
-  const dotClass =
-    props.deleted === true
-      ? "bg-destructive"
-      : props.needsYouCount > 0
-        ? "bg-agent-question"
-        : props.workingCount > 0
-          ? "bg-agent-working"
-          : "bg-muted-foreground/45";
-
-  const statusLine =
-    props.deleted === true
-      ? gt`Deleted`
-      : props.needsYouCount > 0 && props.workingCount > 0
-        ? gt`${{ needsYou: props.needsYouCount }} need you · ${{ working: props.workingCount }} working`
-        : props.needsYouCount > 0
-          ? gt`${{ count: props.needsYouCount }} need you`
-          : props.workingCount > 0
-            ? gt`Working`
-            : gt`Idle`;
 
   return (
-    <div className="sticky top-0 z-10 flex items-center gap-2.5 bg-background px-2 pt-1 pb-2 @max-[284px]:gap-1.5">
-      <div className="relative shrink-0">
-        <OrcaBotAvatar
-          id={props.botId}
-          name={props.name}
-          avatar={props.avatar}
-          className="size-9 rounded-lg text-sm"
-        />
-        <span
-          aria-hidden="true"
-          className="absolute -right-1 -bottom-1 flex size-3.5 items-center justify-center rounded-full bg-background"
-        >
-          <span className={cn("size-2 rounded-full", dotClass)} />
+    <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-background px-2 pt-1 pb-2">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate font-semibold text-xs text-muted-foreground select-none">
+          <T>Items</T>
         </span>
-      </div>
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-semibold text-sm leading-5">{props.name}</div>
-        <div className="truncate text-xs leading-4 text-muted-foreground">{statusLine}</div>
+        {props.needsYouCount > 0 ? (
+          <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-agent-question/15 px-1 font-medium text-3xs text-agent-question-text tabular-nums">
+            {props.needsYouCount}
+          </span>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
         {props.filter}
@@ -298,22 +257,6 @@ export function OrcaBotPanelHeader(props: {
         >
           <SettingsIcon aria-hidden="true" />
         </SharedTooltipTrigger>
-        {props.moreMenuItems === undefined ? null : (
-          <Menu>
-            <SharedTooltipTrigger
-              label={moreLabel}
-              side="bottom"
-              render={
-                <MenuTrigger
-                  render={<Button variant="ghost" size="icon-sm" aria-label={moreLabel} />}
-                />
-              }
-            >
-              <MoreHorizontalIcon aria-hidden="true" />
-            </SharedTooltipTrigger>
-            <MenuPopup align="end">{props.moreMenuItems}</MenuPopup>
-          </Menu>
-        )}
       </div>
     </div>
   );
@@ -326,82 +269,24 @@ export interface OrcaGroupHeaderMember extends WorkbenchSidebarMemberFace {
 }
 
 export function OrcaGroupPanelHeader(props: {
-  readonly name: string;
-  readonly members: readonly OrcaGroupHeaderMember[];
   readonly needsYouCount: number;
-  readonly workingCount: number;
-  readonly paused?: boolean | undefined;
-  readonly archived?: boolean | undefined;
   readonly filter?: ReactNode | undefined;
-  readonly onSelectMember: (member: OrcaGroupHeaderMember) => void;
   readonly onOpenSettings: () => void;
-  readonly moreMenuItems?: ReactNode | undefined;
 }) {
   const gt = useGT();
   const settingsLabel = gt`Group settings`;
-  const moreLabel = gt`More`;
-  const membersLabel = gt`Group members`;
-
-  const statusLine =
-    props.archived === true
-      ? gt`Archived`
-      : props.paused === true
-        ? gt`Stopped`
-        : props.needsYouCount > 0 && props.workingCount > 0
-          ? gt`${{ needsYou: props.needsYouCount }} need you · ${{ working: props.workingCount }} working`
-          : props.needsYouCount > 0
-            ? gt`${{ count: props.needsYouCount }} need you`
-            : props.workingCount > 0
-              ? gt`${{ count: props.workingCount }} working`
-              : gt`${plural(
-                  { count: props.members.length },
-                  {
-                    one: part`${{ count: props.members.length }} member`,
-                    other: part`${{ count: props.members.length }} members`,
-                  },
-                )}`;
 
   return (
-    <div className="sticky top-0 z-10 flex items-center gap-2.5 bg-background px-2 pt-1 pb-2 @max-[284px]:gap-1.5">
-      <Menu>
-        <MenuTrigger
-          aria-label={membersLabel}
-          className="flex shrink-0 cursor-pointer items-center justify-center rounded-full p-0.5 outline-hidden ring-ring transition-colors hover:bg-accent focus-visible:ring-2 focus-visible:ring-inset"
-        >
-          <OrcaGroupFaces
-            members={props.members}
-            fallbackName={props.name}
-            slot={36}
-            ringClassName="ring-background"
-          />
-        </MenuTrigger>
-        <MenuPopup align="start">
-          <MenuGroupLabel>
-            <T>Members</T>
-          </MenuGroupLabel>
-          {props.members.length === 0 ? (
-            <MenuItem disabled>
-              <T>No bot members yet</T>
-            </MenuItem>
-          ) : (
-            props.members.map((member) => (
-              <MenuItem key={member.memberId} onClick={() => props.onSelectMember(member)}>
-                <OrcaBotAvatar
-                  id={member.id}
-                  name={member.name}
-                  avatar={member.avatar}
-                  className="size-5 rounded-full text-3xs"
-                />
-                <span className="min-w-0 flex-1 truncate">{member.name}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">{member.statusLabel}</span>
-              </MenuItem>
-            ))
-          )}
-        </MenuPopup>
-      </Menu>
-      <div className="min-w-0 flex-1">
-        <div className="truncate font-semibold text-sm leading-5">{props.name}</div>
-        <div className="truncate text-xs leading-4 text-muted-foreground">{statusLine}</div>
+    <div className="sticky top-0 z-10 flex items-center justify-between gap-2 bg-background px-2 pt-1 pb-2">
+      <div className="flex min-w-0 items-center gap-1.5">
+        <span className="truncate font-semibold text-xs text-muted-foreground select-none">
+          <T>Items</T>
+        </span>
+        {props.needsYouCount > 0 ? (
+          <span className="inline-flex h-4 min-w-4 shrink-0 items-center justify-center rounded-full bg-agent-question/15 px-1 font-medium text-3xs text-agent-question-text tabular-nums">
+            {props.needsYouCount}
+          </span>
+        ) : null}
       </div>
       <div className="flex shrink-0 items-center gap-0.5">
         {props.filter}
@@ -420,22 +305,6 @@ export function OrcaGroupPanelHeader(props: {
         >
           <SettingsIcon aria-hidden="true" />
         </SharedTooltipTrigger>
-        {props.moreMenuItems === undefined ? null : (
-          <Menu>
-            <SharedTooltipTrigger
-              label={moreLabel}
-              side="bottom"
-              render={
-                <MenuTrigger
-                  render={<Button variant="ghost" size="icon-sm" aria-label={moreLabel} />}
-                />
-              }
-            >
-              <MoreHorizontalIcon aria-hidden="true" />
-            </SharedTooltipTrigger>
-            <MenuPopup align="end">{props.moreMenuItems}</MenuPopup>
-          </Menu>
-        )}
       </div>
     </div>
   );

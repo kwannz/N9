@@ -2556,9 +2556,9 @@ function OpenCommandPaletteDialog(props: {
   if (roomsLabsEnabled) {
     actionItems.push({
       kind: "action",
-      value: "action:new-room",
-      searchTerms: ["new room", "room", "group chat", "bots", "n9 bots", "create"],
-      title: gt`New room`,
+      value: "action:new-group",
+      searchTerms: ["new group", "new room", "room", "group chat", "bots", "n9 bots", "create"],
+      title: gt`New group`,
       icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({
@@ -2574,32 +2574,9 @@ function OpenCommandPaletteDialog(props: {
     });
     actionItems.push({
       kind: "action",
-      value: "action:rooms",
-      searchTerms: ["n9 bots", "bots", "rooms", "room", "group chat", "collaboration", "handoff"],
-      title: gt`N9 Bots`,
-      icon: <MessagesSquareIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({ to: "/rooms" });
-      },
-    });
-    actionItems.push({
-      kind: "action",
-      value: "action:bots",
-      searchTerms: ["manage bots", "bot settings", "bots", "bot", "n9 bots", "standalone bot"],
-      title: gt`Manage bots`,
-      icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
-      run: async () => {
-        await navigate({
-          to: "/bots",
-          search: primaryEnvironmentId === null ? {} : { env: primaryEnvironmentId },
-        });
-      },
-    });
-    actionItems.push({
-      kind: "action",
       value: "action:new-bot",
       searchTerms: ["new bot", "bot", "create bot", "add bot", "n9 bots", "custom bot"],
-      title: gt`New Bot`,
+      title: gt`New bot`,
       icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
       disabled: primaryEnvironmentId === null || !canCreateBot,
       run: async () => {
@@ -2612,7 +2589,7 @@ function OpenCommandPaletteDialog(props: {
       kind: "action",
       value: "action:bot-templates",
       searchTerms: ["bot templates", "templates", "bot template", "rooms", "bots"],
-      title: gt`Open bot templates`,
+      title: gt`Bot templates`,
       icon: <LayoutTemplateIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
         await navigate({ to: "/bot-templates" });

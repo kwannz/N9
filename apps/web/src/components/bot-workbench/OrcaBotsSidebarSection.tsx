@@ -9,6 +9,7 @@ import {
   BotIcon,
   ChevronDownIcon,
   ChevronRightIcon,
+  LayoutTemplateIcon,
   ListFilterIcon,
   MessageSquareIcon,
   MessagesSquareIcon,
@@ -290,8 +291,7 @@ export function OrcaBotsSidebarSectionView(props: {
   readonly onDeleteRow?: ((row: WorkbenchSidebarRowModel) => void) | undefined;
   readonly onCreateBot?: (() => void) | undefined;
   readonly onCreateGroup?: (() => void) | undefined;
-  readonly onOpenAllBots?: (() => void) | undefined;
-  readonly onOpenAllRooms?: (() => void) | undefined;
+  readonly onManageTemplates?: (() => void) | undefined;
   readonly canCreateBot?: boolean | undefined;
   readonly canCreateGroup?: boolean | undefined;
   readonly canArchiveGroup?: boolean | undefined;
@@ -437,27 +437,12 @@ export function OrcaBotsSidebarSectionView(props: {
               >
                 <T>Needs you only</T>
               </MenuCheckboxItem>
-              {props.onOpenAllBots !== undefined || props.onOpenAllRooms !== undefined ? (
-                <>
-                  <MenuSeparator />
-                  {props.onOpenAllBots !== undefined ? (
-                    <MenuItem onClick={props.onOpenAllBots}>
-                      <BotIcon aria-hidden="true" />
-                      <T>All bots</T>
-                    </MenuItem>
-                  ) : null}
-                  {props.onOpenAllRooms !== undefined ? (
-                    <MenuItem onClick={props.onOpenAllRooms}>
-                      <MessagesSquareIcon aria-hidden="true" />
-                      <T>All rooms</T>
-                    </MenuItem>
-                  ) : null}
-                </>
-              ) : null}
             </MenuPopup>
           </Menu>
 
-          {props.onCreateBot !== undefined || props.onCreateGroup !== undefined ? (
+          {props.onCreateBot !== undefined ||
+          props.onCreateGroup !== undefined ||
+          props.onManageTemplates !== undefined ? (
             <Menu>
               <SharedTooltipTrigger
                 label={gt`New bot or group`}
@@ -483,6 +468,15 @@ export function OrcaBotsSidebarSectionView(props: {
                     <MessagesSquareIcon aria-hidden="true" />
                     <T>New group</T>
                   </MenuItem>
+                ) : null}
+                {props.onManageTemplates !== undefined ? (
+                  <>
+                    <MenuSeparator />
+                    <MenuItem onClick={props.onManageTemplates}>
+                      <LayoutTemplateIcon aria-hidden="true" />
+                      <T>Manage templates</T>
+                    </MenuItem>
+                  </>
                 ) : null}
               </MenuPopup>
             </Menu>
@@ -732,13 +726,9 @@ function ConnectedOrcaBotsSidebar(props: { readonly environmentId: EnvironmentId
           canDeleteGroup={canDeleteGroup}
           onCreateBot={() => openBotCreateDialog(props.environmentId)}
           onCreateGroup={() => setCreateGroupOpen(true)}
-          onOpenAllBots={() => {
+          onManageTemplates={() => {
             leaveMobileSidebar();
-            void navigate({ to: "/bots", search });
-          }}
-          onOpenAllRooms={() => {
-            leaveMobileSidebar();
-            void navigate({ to: "/rooms", search });
+            void navigate({ to: "/bot-templates" });
           }}
           onOpenRow={(row) => {
             leaveMobileSidebar();

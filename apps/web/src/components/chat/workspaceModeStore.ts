@@ -1,8 +1,8 @@
-// 职责：记住每个线程停在哪个工作区模式（编程 / AgentBot / 画布）以及 AgentBot 里选中的房间或 Bot，并提供唯一的切换入口。
-// 边界：只存本机 localStorage，不进服务端；切换器、快捷键、命令面板与侧栏都经由这里。
-// 不变量：没有记录或记录损坏的线程就是编程模式；/rooms 永远是 AgentBot，离开它会回到上一个线程；只保留最近用过的若干线程。
+// 职责：记住每个线程停在哪个工作区模式（编程 / 画布），并提供唯一的切换入口。
+// 边界：只存本机 localStorage，不进服务端；切换器、快捷键、命令面板都经由这里。
+// 不变量：没有记录或记录损坏（含旧版 agentbot-anc）的线程回退为编程模式；只保留最近用过的若干线程。
 import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
-import { EnvironmentId, ProjectId, type ScopedThreadRef } from "@n9tools/contracts";
+import type { ProjectId, ScopedThreadRef } from "@n9tools/contracts";
 import type { AnyRouter } from "@tanstack/react-router";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
@@ -13,22 +13,11 @@ import { useQuietThreadShell } from "../../state/entities";
 import { resolveThreadRouteTarget, type ThreadRouteTarget } from "../../threadRoutes";
 import { getMainAppReturn } from "../sidebar/mainAppLocation";
 
-const WORKSPACE_MODES = ["coding", "agentbot-anc", "canvas"] as const;
+const WORKSPACE_MODES = ["coding", "canvas"] as const;
 export type WorkspaceMode = (typeof WORKSPACE_MODES)[number];
-
-/** What the AgentBot workspace shows: a room, or a bot whose private chat may not exist yet. */
-export type BotSelection =
-  | { readonly kind: "room"; readonly environmentId: EnvironmentId; readonly roomId: string }
-  | {
-      readonly kind: "bot";
-      readonly environmentId: EnvironmentId;
-      readonly projectId: ProjectId;
-      readonly botId: string;
-    };
 
 interface ThreadWorkspace {
   readonly mode: WorkspaceMode;
-  readonly selection: BotSelection | null;
 }
 
 interface WorkspaceModeState {
@@ -36,30 +25,10 @@ interface WorkspaceModeState {
 }
 
 const MAX_REMEMBERED_THREADS = 100;
-const DEFAULT_WORKSPACE: ThreadWorkspace = { mode: "coding", selection: null };
+const DEFAULT_WORKSPACE: ThreadWorkspace = { mode: "coding" };
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null;
-
-function readSelection(value: unknown): BotSelection | null {
-  if (!isRecord(value)) return null;
-  if (typeof value.environmentId !== "string") return null;
-  const environmentId = EnvironmentId.make(value.environmentId);
-  if (value.kind === "room" && typeof value.roomId === "string")
-    return { kind: "room", environmentId, roomId: value.roomId };
-  if (
-    value.kind === "bot" &&
-    typeof value.projectId === "string" &&
-    typeof value.botId === "string"
-  )
-    return {
-      kind: "bot",
-      environmentId,
-      projectId: ProjectId.make(value.projectId),
-      botId: value.botId,
-    };
-  return null;
-}
 
 export function readPersistedWorkspaceModes(value: unknown): WorkspaceModeState {
   const stored = isRecord(value) && isRecord(value.byThreadKey) ? value.byThreadKey : {};
@@ -67,7 +36,7 @@ export function readPersistedWorkspaceModes(value: unknown): WorkspaceModeState 
     byThreadKey: Object.fromEntries(
       Object.entries(stored).flatMap(([key, entry]) => {
         const mode = isRecord(entry) && WORKSPACE_MODES.find((known) => known === entry.mode);
-        return mode ? [[key, { mode, selection: readSelection(entry.selection) }]] : [];
+        return mode ? [[key, { mode }]] : [];
       }),
     ),
   };
@@ -98,10 +67,6 @@ function updateThreadWorkspace(threadRef: ScopedThreadRef, patch: Partial<Thread
 
 export function setThreadWorkspaceMode(threadRef: ScopedThreadRef, mode: WorkspaceMode) {
   if (readThreadWorkspace(threadRef).mode !== mode) updateThreadWorkspace(threadRef, { mode });
-}
-
-export function selectThreadBots(threadRef: ScopedThreadRef, selection: BotSelection | null) {
-  updateThreadWorkspace(threadRef, { mode: "agentbot-anc", selection });
 }
 
 function readThreadWorkspace(threadRef: ScopedThreadRef): ThreadWorkspace {
@@ -139,17 +104,13 @@ const shownThread = (router: AnyRouter) =>
   threadOfTarget(resolveThreadRouteTarget(router.state.matches.at(-1)?.params ?? {}));
 
 /**
- * The one way to change mode by hand. Over a thread it switches in place. A page without one, such
- * as /rooms, is left for the last thread, or for a new draft when there is none.
+ * The one way to change mode by hand. Over a thread it switches in place. A page without one
+ * returns to the last thread, or to a new draft when there is none.
  */
 export function switchWorkspaceMode(router: AnyRouter, mode: WorkspaceMode) {
   const shown = shownThread(router);
   if (shown !== null) {
     setThreadWorkspaceMode(shown, mode);
-    return;
-  }
-  if (mode === "agentbot-anc") {
-    if (router.state.location.pathname !== "/rooms") void router.navigate({ to: "/rooms" });
     return;
   }
   const { href, threadTarget } = getMainAppReturn();

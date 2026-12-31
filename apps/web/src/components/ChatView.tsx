@@ -1294,7 +1294,6 @@ export default function ChatView(props: ChatViewProps) {
   const activeThreadRef = useActiveThreadRef(activeThread);
   const activeThreadKey = activeThreadRef ? scopedThreadKey(activeThreadRef) : null;
   const roomsLabsEnabled = useRoomsLabsEnabled();
-  const n9BotsProjectId = activeThread?.projectId ?? null;
   const n9BotsControlAvailable = roomsLabsEnabled && isServerThread && activeThreadRef !== null;
   const botSummon = useThreadBotSummon(activeThreadRef, n9BotsControlAvailable);
   const activeEnvironmentServerBrowser = useEnvironmentSupportsServerBrowser(
@@ -2901,7 +2900,6 @@ export default function ChatView(props: ChatViewProps) {
     openFileSurfaceStable,
     toggleRightPanelMaximizedStable,
     toggleRightPanelStable,
-    toggleN9BotsSideChatStable,
     toggleThreadPanelStable,
     shortcuts: rightPanelShortcuts,
   } = useRightPanelActions({
@@ -4001,11 +3999,6 @@ export default function ChatView(props: ChatViewProps) {
     />
   ) : null;
   const panelToggleControlProps = {
-    showN9BotsControl: n9BotsControlAvailable && !embedded,
-    n9BotsThreadRef: n9BotsControlAvailable ? activeThreadRef : null,
-    n9BotsProjectId: n9BotsControlAvailable ? n9BotsProjectId : null,
-    n9BotsOpen: rightPanelOpen && activeRightPanelSurface?.kind === "n9-bots",
-    onToggleN9Bots: toggleN9BotsSideChatStable,
     terminalAvailable: activeProject !== null,
     terminalOpen: terminalUiState.terminalOpen,
     terminalShortcutLabel: shortcutLabelForCommand(keybindings, "terminal.toggle"),

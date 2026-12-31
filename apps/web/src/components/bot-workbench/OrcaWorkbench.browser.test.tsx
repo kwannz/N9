@@ -11,6 +11,8 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { render } from "../../../test/render";
+import { WorkspaceModeSwitcher } from "../chat/WorkspaceModeSwitcher";
+import { SidebarChromeFooter } from "../sidebar/SidebarChrome";
 import { SidebarProvider } from "../ui/sidebar";
 import { OrcaGroupSettingsPanel } from "./OrcaBotSettingsPanel";
 import { OrcaBotsSidebarSectionView } from "./OrcaBotsSidebarSection";
@@ -332,7 +334,6 @@ describe("Orca bot-workbench UI", () => {
           onBack={onBack}
           onAddMember={() => {}}
           onOpenMember={() => {}}
-          onTogglePause={() => {}}
           onToggleArchive={() => {}}
           onDeleteRoom={() => {}}
         />
@@ -348,5 +349,31 @@ describe("Orca bot-workbench UI", () => {
 
     await userEvent.click(screen.getByRole("button", { name: "Back" }));
     expect(onBack).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps sidebar footer utility entries permanent without Back or N9 Bots and removes AgentBot mode", async () => {
+    await using footerScreen = await render(
+      <SidebarProvider>
+        <SidebarChromeFooter />
+      </SidebarProvider>,
+      { router: "/rooms/room-1" },
+    );
+
+    await expect.element(footerScreen.getByRole("button", { name: "Settings" })).toBeVisible();
+    await expect.element(footerScreen.getByRole("button", { name: "Usage" })).toBeVisible();
+    expect(footerScreen.getByRole("button", { name: "Back" }).elements()).toHaveLength(0);
+    expect(footerScreen.getByRole("button", { name: "N9 Bots" }).elements()).toHaveLength(0);
+
+    const modeContainer = document.createElement("div");
+    modeContainer.className = "@container/mode-header";
+    modeContainer.style.width = "1000px";
+    document.body.append(modeContainer);
+    await using modeScreen = await render(<WorkspaceModeSwitcher mode="coding" />, {
+      container: modeContainer,
+    });
+    await expect.element(modeScreen.getByRole("button", { name: "Coding" })).toBeVisible();
+    await expect.element(modeScreen.getByRole("button", { name: "Canvas" })).toBeVisible();
+    expect(modeScreen.getByRole("button", { name: "AgentBot (ANC)" }).elements()).toHaveLength(0);
+    modeContainer.remove();
   });
 });
