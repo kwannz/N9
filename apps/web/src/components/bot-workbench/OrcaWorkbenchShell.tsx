@@ -78,7 +78,15 @@ import { useDismissedRoomProposals } from "../rooms/roomDismissedProposals";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { Button } from "../ui/button";
-import { Menu, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import {
+  Menu,
+  MenuGroup,
+  MenuGroupLabel,
+  MenuItem,
+  MenuPopup,
+  MenuSeparator,
+  MenuTrigger,
+} from "../ui/menu";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
@@ -1415,30 +1423,34 @@ function ConnectedGroupWorkbench(props: {
           />
         </MenuTrigger>
         <MenuPopup align="start">
-          <MenuGroupLabel>
-            <T>Members</T>
-          </MenuGroupLabel>
-          {headerMembers.length === 0 ? (
-            <MenuItem disabled>
-              <T>No bot members yet</T>
-            </MenuItem>
-          ) : (
-            headerMembers.map((member) => (
-              <MenuItem
-                key={member.memberId}
-                onClick={() => handleSelectMember(member.memberId, member.botId)}
-              >
-                <OrcaBotAvatar
-                  id={member.id}
-                  name={member.name}
-                  avatar={member.avatar}
-                  className="size-5 rounded-full text-3xs"
-                />
-                <span className="min-w-0 flex-1 truncate">{member.name}</span>
-                <span className="shrink-0 text-xs text-muted-foreground">{member.statusLabel}</span>
+          <MenuGroup>
+            <MenuGroupLabel>
+              <T>Members</T>
+            </MenuGroupLabel>
+            {headerMembers.length === 0 ? (
+              <MenuItem disabled>
+                <T>No bot members yet</T>
               </MenuItem>
-            ))
-          )}
+            ) : (
+              headerMembers.map((member) => (
+                <MenuItem
+                  key={member.memberId}
+                  onClick={() => handleSelectMember(member.memberId, member.botId)}
+                >
+                  <OrcaBotAvatar
+                    id={member.id}
+                    name={member.name}
+                    avatar={member.avatar}
+                    className="size-5 rounded-full text-3xs"
+                  />
+                  <span className="min-w-0 flex-1 truncate">{member.name}</span>
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {member.statusLabel}
+                  </span>
+                </MenuItem>
+              ))
+            )}
+          </MenuGroup>
           {!archived && !legacyRoom ? (
             <>
               <MenuSeparator />

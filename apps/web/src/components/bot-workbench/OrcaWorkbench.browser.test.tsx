@@ -10,23 +10,35 @@ import {
   ThreadId,
   type RoomSummary,
 } from "@n9tools/contracts";
+import {
+  createMemoryHistory,
+  createRootRoute,
+  createRoute,
+  createRouter,
+  Outlet,
+  RouterProvider,
+} from "@tanstack/react-router";
 import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { useRightPanelStore } from "../../rightPanelStore";
+import { environmentPresentations, environmentSummaries } from "../../state/presentation";
 import { projectEnvironment } from "../../state/projects";
+import { serverEnvironment } from "../../state/server";
 import { environmentSession } from "../../state/session";
 import { render } from "../../../test/render";
 import { WorkspaceModeSwitcher } from "../chat/WorkspaceModeSwitcher";
+import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
+import { roomContextEnvironment } from "../rooms/roomContextAtoms";
 import { SidebarChromeFooter } from "../sidebar/SidebarChrome";
 import { SidebarProvider } from "../ui/sidebar";
 import { OrcaGroupSettingsPanel } from "./OrcaBotSettingsPanel";
 import { OrcaBotsSidebarSectionView } from "./OrcaBotsSidebarSection";
 import { OrcaItemDetailPane } from "./OrcaItemDetailPane";
 import { OrcaItemsList } from "./OrcaItemsList";
-import { OrcaWorkbenchShell } from "./OrcaWorkbenchShell";
+import { OrcaGroupWorkbenchRoutePage, OrcaWorkbenchShell } from "./OrcaWorkbenchShell";
 import {
   WORKBENCH_ITEM_NO_FILTER,
   type WorkbenchItem,
@@ -534,5 +546,166 @@ describe("Orca bot-workbench UI", () => {
     await expect
       .element(loadingShell.getByRole("button", { name: "Toggle right panel" }))
       .toBeDisabled();
+  });
+
+  it("renders /rooms/$roomId and opens both Group members and Filter items menus without Base UI MenuGroupContext errors", async () => {
+    useRightPanelStore.setState({ byThreadKey: {} });
+    const envId = EnvironmentId.make("env-room-menu");
+    const roomId = RoomId.make("room:83ded117-d4fc-4d1b-8fa2-d995ff40783a");
+    const memberId = RoomMemberId.make("mem:alpha");
+    const botId = BotId.make("bot:alpha");
+    const summary: RoomSummary = {
+      room: {
+        id: roomId,
+        name: "Release Room",
+        projectId: ProjectId.make("proj:1"),
+        folders: [ProjectId.make("proj:1")],
+        hostThreadId: ThreadId.make("thread:host"),
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+        epoch: 1,
+        paused: false,
+        archivedAt: null,
+        createdAt: "2026-07-10T09:00:00.000Z",
+        updatedAt: "2026-07-10T11:45:00.000Z",
+      },
+      members: [
+        {
+          roomId,
+          memberId,
+          kind: "bot",
+          botId,
+          sourceBotId: botId,
+          instanceId: RoomMemberInstanceId.make("rmi:alpha"),
+          status: "active",
+          threadId: ThreadId.make("thread:alpha"),
+          threads: [],
+          name: "Alpha",
+          health: "idle",
+          joinedAt: "2026-07-10T09:00:00.000Z",
+        },
+      ],
+      state: {
+        roomId,
+        epoch: 1,
+        lastSequence: 1,
+        humanUtteranceCount: 0,
+        handoffCount: 0,
+        handoffLimit: 8,
+        paused: false,
+        stopReason: null,
+        watermarks: {},
+        pending: [],
+        openAsks: [],
+        humanUtterances: [],
+      },
+    };
+
+    const originalConnected = environmentSummaries.connectedEnvironmentIdsAtom;
+    const originalPresentations = environmentPresentations.presentationsAtom;
+    const connectedAtom = Atom.make([envId]);
+    const presentationsAtom = Atom.make(
+      new Map([
+        [
+          envId,
+          {
+            entry: { target: { label: "Local" }, pinned: false },
+          },
+        ],
+      ]),
+    );
+    Reflect.set(environmentSummaries, "connectedEnvironmentIdsAtom", connectedAtom);
+    Reflect.set(environmentPresentations, "presentationsAtom", presentationsAtom);
+
+    using _roomGet = vi
+      .spyOn(roomEnvironment, "get")
+      .mockReturnValue(Atom.make(AsyncResult.success(summary)) as never);
+    using _roomTimeline = vi.spyOn(roomEnvironment, "timeline").mockReturnValue(
+      Atom.make(
+        AsyncResult.success({
+          room: summary.room,
+          members: summary.members,
+          state: summary.state,
+          items: [],
+        }),
+      ) as never,
+    );
+    using _botsList = vi
+      .spyOn(botEnvironment, "list")
+      .mockReturnValue(Atom.make(AsyncResult.success({ bots: [] })) as never);
+    using _roomContext = vi.spyOn(roomContextEnvironment, "context").mockReturnValue(
+      Atom.make(
+        AsyncResult.success({
+          roomId,
+          summary: null,
+          pins: { roomId, items: [], limit: 20 },
+          ledger: { roomId, items: [] },
+          rotations: [],
+        }),
+      ) as never,
+    );
+    using _scheduledTasks = vi
+      .spyOn(serverEnvironment, "scheduledTasksLive")
+      .mockReturnValue(Atom.make(AsyncResult.success({ tasks: [] })) as never);
+
+    const rootRoute = createRootRoute({ component: () => <Outlet /> });
+    const chatRoute = createRoute({
+      getParentRoute: () => rootRoute,
+      id: "/_chat",
+      component: () => (
+        <SidebarProvider>
+          <Outlet />
+        </SidebarProvider>
+      ),
+    });
+    const roomsRoute = createRoute({
+      getParentRoute: () => chatRoute,
+      path: "/rooms",
+      validateSearch: () => ({}),
+      component: () => <Outlet />,
+    });
+    const roomDetailRoute = createRoute({
+      getParentRoute: () => roomsRoute,
+      path: "/$roomId",
+      component: OrcaGroupWorkbenchRoutePage,
+    });
+    const router = createRouter({
+      routeTree: rootRoute.addChildren([
+        chatRoute.addChildren([roomsRoute.addChildren([roomDetailRoute])]),
+      ]),
+      history: createMemoryHistory({
+        initialEntries: [`/rooms/${encodeURIComponent(roomId)}`],
+      }),
+      disableGlobalCatchBoundary: true,
+    });
+
+    const container = document.createElement("div");
+    container.style.width = "1200px";
+    container.style.height = "700px";
+    document.body.append(container);
+
+    try {
+      // Supplies a /_chat/rooms/$roomId route tree so OrcaGroupWorkbenchRoutePage reads params and search.
+      await using screen = await render(<RouterProvider router={router} />, {
+        container,
+        router: false,
+      });
+
+      await expect.element(screen.getByRole("heading", { name: "Release Room" })).toBeVisible();
+
+      // Opening the header Group members menu must render MenuGroupLabel inside MenuGroup.
+      await userEvent.click(screen.getByRole("button", { name: "Group members" }));
+      await expect.element(page.getByText("Members", { exact: true })).toBeVisible();
+      await expect.element(page.getByRole("menuitem", { name: /Alpha/ })).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+
+      // Opening the right panel Filter items menu with members must also wrap MenuGroupLabel in MenuGroup.
+      await userEvent.click(screen.getByRole("button", { name: "Filter items" }));
+      await expect.element(page.getByText("Members", { exact: true })).toBeVisible();
+      await expect.element(page.getByRole("menuitemcheckbox", { name: /Alpha/ })).toBeVisible();
+    } finally {
+      Reflect.set(environmentSummaries, "connectedEnvironmentIdsAtom", originalConnected);
+      Reflect.set(environmentPresentations, "presentationsAtom", originalPresentations);
+    }
   });
 });

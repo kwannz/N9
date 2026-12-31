@@ -7,6 +7,7 @@ import { Button } from "../ui/button";
 import {
   Menu,
   MenuCheckboxItem,
+  MenuGroup,
   MenuGroupLabel,
   MenuItem,
   MenuPopup,
@@ -184,27 +185,29 @@ export function OrcaItemsFilterMenu(props: {
         {props.members !== undefined && props.members.length > 0 ? (
           <>
             <MenuSeparator />
-            <MenuGroupLabel>
-              <T>Members</T>
-            </MenuGroupLabel>
-            {props.members.map((member) => {
-              const checked =
-                props.filter.botIds !== null && props.filter.botIds.includes(member.botId);
-              return (
-                <MenuCheckboxItem
-                  key={member.botId}
-                  checked={checked}
-                  onCheckedChange={() => toggleMember(member.botId)}
-                >
-                  <span className="flex min-w-0 items-center justify-between gap-3">
-                    <span className="truncate">{member.name}</span>
-                    <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
-                      {member.openCount}
+            <MenuGroup>
+              <MenuGroupLabel>
+                <T>Members</T>
+              </MenuGroupLabel>
+              {props.members.map((member) => {
+                const checked =
+                  props.filter.botIds !== null && props.filter.botIds.includes(member.botId);
+                return (
+                  <MenuCheckboxItem
+                    key={member.botId}
+                    checked={checked}
+                    onCheckedChange={() => toggleMember(member.botId)}
+                  >
+                    <span className="flex min-w-0 items-center justify-between gap-3">
+                      <span className="truncate">{member.name}</span>
+                      <span className="shrink-0 text-xs text-muted-foreground tabular-nums">
+                        {member.openCount}
+                      </span>
                     </span>
-                  </span>
-                </MenuCheckboxItem>
-              );
-            })}
+                  </MenuCheckboxItem>
+                );
+              })}
+            </MenuGroup>
           </>
         ) : null}
         {active ? (
