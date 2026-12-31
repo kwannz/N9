@@ -29,6 +29,7 @@ export interface PanelLayoutControlsProps {
   terminalAvailable: boolean;
   terminalOpen: boolean;
   terminalShortcutLabel: string | null;
+  terminalUnavailableLabel?: string | undefined;
   threadPanelOpen: boolean;
   threadPanelPresentation: ThreadPanelPresentation;
   threadPanelPopoverHandle?: ReturnType<typeof PopoverCreateHandle>;
@@ -49,6 +50,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
   terminalAvailable,
   terminalOpen,
   terminalShortcutLabel,
+  terminalUnavailableLabel,
   threadPanelOpen,
   threadPanelPresentation,
   threadPanelPopoverHandle,
@@ -108,7 +110,7 @@ export const PanelLayoutControls = memo(function PanelLayoutControls({
               ? terminalShortcutLabel
                 ? gt`Toggle terminal drawer (${{ shortcut: terminalShortcutLabel }})`
                 : gt`Toggle terminal drawer`
-              : gt`Terminal drawer is unavailable`
+              : (terminalUnavailableLabel ?? gt`Terminal drawer is unavailable`)
           }
           side="bottom"
         >

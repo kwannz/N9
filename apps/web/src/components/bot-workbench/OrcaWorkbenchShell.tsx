@@ -1,52 +1,85 @@
-import { scopeThreadRef } from "@n9tools/client-runtime/environment";
-import { roomMountedFolders } from "@n9tools/client-runtime/state/rooms";
+import { scopedThreadKey, scopeThreadRef } from "@n9tools/client-runtime/environment";
+import { formatFilePathForClipboard } from "@n9tools/client-runtime/media-actions";
+import { isPendingRoomThreadId } from "@n9tools/client-runtime/state/rooms";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import {
+  AuthPreviewOperateScope,
+  AuthTerminalOperateScope,
+  EnvironmentId,
   MessageId,
+  ProjectId,
   RoomId,
   roomProjectBinding,
-  type EnvironmentId,
-  type ThreadId,
+  ThreadId,
+  type ScopedThreadRef,
 } from "@n9tools/contracts";
+import { resolvePathLinkTarget } from "@n9tools/shared/fileLinks";
+import { resolveTerminalSessionLabel } from "@n9tools/shared/terminalLabelsCopy";
 import { useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import { Link, useNavigate, useParams, useSearch } from "@tanstack/react-router";
-import * as Schema from "effect/Schema";
 import { part, plural, T, useGT, useMessages } from "gt-react";
-import {
-  PanelRightCloseIcon,
-  PanelRightOpenIcon,
-  PlayIcon,
-  PlusIcon,
-  SquareIcon,
-  XIcon,
-} from "lucide-react";
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type MouseEvent,
-  type ReactNode,
-} from "react";
+import { FolderIcon, PlayIcon, PlusIcon, SquareIcon } from "lucide-react";
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { isElectron } from "~/env";
+import { isPreviewAvailableFor } from "../../browser/previewRuntime";
 import { requestConfirmDialog } from "../../confirmDialog";
-import { useLocalStorage } from "../../hooks/useLocalStorage";
+import { useDiffPanelStore, type ToolCallDiffTarget } from "../../diffPanelStore";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { useStableCallback } from "../../hooks/useStableCallback";
+import { shortcutLabelForCommand, type ShortcutMatchContext } from "../../keybindings";
 import { observeResize } from "../../lib/observeResize";
-import { isElementOfAnyWindow, useOwnerWindow } from "../../lib/ownerWindow";
-import { cn } from "../../lib/utils";
+import { useOwnerWindow } from "../../lib/ownerWindow";
+import {
+  formatTerminalContextLabel,
+  normalizeTerminalContextText,
+  type TerminalContextSelection,
+} from "../../lib/terminalContext";
+import {
+  focusActiveDrawerTerminal,
+  focusActivePanelTerminal,
+  focusTerminal,
+} from "../../lib/terminalFocus";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+import { isPreviewSupportedInRuntime, useThreadPreviewState } from "../../previewStateStore";
+import {
+  selectThreadRightPanelState,
+  type FileTabMode,
+  type RightPanelSurface,
+  useRightPanelStore,
+} from "../../rightPanelStore";
+import { registerCommands } from "../../shortcuts/dispatcher";
+import { readLoadedDeviceState } from "../../state/device";
+import { useProjects } from "../../state/entities";
+import { previewEnvironment } from "../../state/preview";
 import { useEnvironmentQuery } from "../../state/query";
-import { serverEnvironment } from "../../state/server";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
+import { useEnvironmentScope } from "../../state/session";
 import { environmentSnapshotAtom } from "../../state/shell";
+import { useKnownTerminalSessions } from "../../state/terminalSessions";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../../terminalUiStateStore";
+import { openDeviceSetupDialog } from "../chat/ChatOverlayHosts";
+import { ChatRightPanel } from "../chat/ChatRightPanel";
+import { PanelLayoutControls, RightPanelMaximizeControl } from "../chat/PanelLayoutControls";
+import { RightPanelSurfaceContent } from "../chat/RightPanelSurfaceContent";
+import { needsDeviceSetup } from "../chat/useRightPanelActions";
+import {
+  PersistentThreadTerminalDrawer,
+  RightPanelTerminalReconciler,
+} from "../PersistentThreadTerminals";
+import { addBrowserSurface } from "../preview/addBrowserSurface";
 import { AddMemberDialog } from "../rooms/AddMemberDialog";
 import { MemberSessionView } from "../rooms/MemberSessionView";
+import type { RoomComposerHandle } from "../rooms/RoomComposer";
 import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
 import { useDismissedRoomProposals } from "../rooms/roomDismissedProposals";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
+import { useThreadTerminalActions } from "../terminal/useThreadTerminalActions";
 import { Button } from "../ui/button";
 import { Menu, MenuGroupLabel, MenuItem, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { SidebarInset } from "../ui/sidebar";
 import { WorkspacePageHeader } from "../WorkspacePageHeader";
 import { OrcaBotAvatar, OrcaGroupFaces } from "./OrcaBotAvatar";
@@ -61,6 +94,7 @@ import {
   OrcaItemsFilterMenu,
   type OrcaGroupHeaderMember,
 } from "./OrcaPanelChrome";
+import { resolveRoomWorkspaceContext } from "./roomWorkspaceContext.logic";
 import {
   WORKBENCH_ITEM_DEFAULT_STALE_DAYS,
   WORKBENCH_ITEM_NO_FILTER,
@@ -79,30 +113,15 @@ import {
 } from "./useOrcaWorkbenchData";
 
 const RIGHT_WIDTH_STORAGE_KEY = "n9code:orca-workbench-right-width";
-const RIGHT_OPEN_STORAGE_KEY = "n9code:orca-workbench-right-open";
-const WORKBENCH_RIGHT_DEFAULT_WIDTH = 340;
-const WORKBENCH_RIGHT_MIN_WIDTH = 220;
-const WORKBENCH_RIGHT_MAX_WIDTH = 560;
-const WORKBENCH_CENTER_MIN_WIDTH = 320;
 const WORKBENCH_COMPACT_BREAKPOINT = 820;
-const DRAG_MOVE_THRESHOLD_PX = 2;
+const WORKBENCH_SHEET_ANIMATION_MS = 180;
 const ALWAYS_ALLOWED = Atom.make(true);
+const EMPTY_FILE_PENDING_SET: ReadonlySet<string> = new Set();
 
-export function clampWorkbenchRightWidth(width: number, containerWidth?: number): number {
-  const maxByContainer =
-    containerWidth !== undefined && Number.isFinite(containerWidth) && containerWidth > 0
-      ? Math.max(WORKBENCH_RIGHT_MIN_WIDTH, Math.floor(containerWidth - WORKBENCH_CENTER_MIN_WIDTH))
-      : WORKBENCH_RIGHT_MAX_WIDTH;
-  const upperBound = Math.min(WORKBENCH_RIGHT_MAX_WIDTH, maxByContainer);
-  if (!Number.isFinite(width)) return Math.min(WORKBENCH_RIGHT_DEFAULT_WIDTH, upperBound);
-  return Math.max(WORKBENCH_RIGHT_MIN_WIDTH, Math.min(upperBound, Math.round(width)));
-}
-
-function isEditableElement(target: EventTarget | null): boolean {
-  return (
-    target instanceof HTMLElement &&
-    (target.tagName === "INPUT" || target.tagName === "TEXTAREA" || target.isContentEditable)
-  );
+function formatTerminalSelectionForRoom(selection: TerminalContextSelection): string {
+  const body = normalizeTerminalContextText(selection.text);
+  if (body.length === 0) return "";
+  return `${formatTerminalContextLabel(selection)}\n\`\`\`\n${body}\n\`\`\``;
 }
 
 export function OrcaWorkbenchShell(props: {
@@ -111,54 +130,88 @@ export function OrcaWorkbenchShell(props: {
   readonly headerActions?: ReactNode;
   readonly center: ReactNode;
   readonly rightPanel: ReactNode;
+  readonly panelRef?: ScopedThreadRef | undefined;
+  readonly diffThreadRef?: ScopedThreadRef | null | undefined;
+  readonly activeProject?: EnvironmentProject | null | undefined;
+  readonly activeWorkspaceRoot?: string | undefined;
+  readonly filesAvailable?: boolean | undefined;
+  readonly diffAvailable?: boolean | undefined;
+  readonly terminalAvailable?: boolean | undefined;
+  readonly filesDisabledReason?: string | null | undefined;
+  readonly diffDisabledReason?: string | null | undefined;
+  readonly terminalDisabledReason?: string | null | undefined;
+  readonly onAddTerminalContext?: ((selection: TerminalContextSelection) => void) | undefined;
   readonly defaultRightOpen?: boolean;
-  /** Opens the compact drawer immediately when landing directly on Settings or Member settings. */
+  /** Opens the right panel immediately when landing directly on Settings or Member settings. */
   readonly initialCompactDrawerOpen?: boolean;
   readonly drawerSyncKey?: string;
 }) {
-  const gt = useGT();
+  const m = useMessages();
+  const navigate = useNavigate();
   const ownerWindow = useOwnerWindow();
   const [rootElement, setRootElement] = useState<HTMLDivElement | null>(null);
+  const [workspaceRowElement, setWorkspaceRowElement] = useState<HTMLDivElement | null>(null);
   const [containerWidth, setContainerWidth] = useState<number>(1200);
-  const compact = containerWidth < WORKBENCH_COMPACT_BREAKPOINT;
-
-  const [savedRightWidth, setSavedRightWidth] = useLocalStorage(
-    RIGHT_WIDTH_STORAGE_KEY,
-    WORKBENCH_RIGHT_DEFAULT_WIDTH,
-    Schema.Finite,
+  const [pendingFileSurfaceIds, setPendingFileSurfaceIds] = useState<ReadonlySet<string>>(
+    () => EMPTY_FILE_PENDING_SET,
   );
-  const [rightOpen, setRightOpen] = useLocalStorage(
-    RIGHT_OPEN_STORAGE_KEY,
-    props.defaultRightOpen ?? true,
-    Schema.Boolean,
+  const sheet = containerWidth < WORKBENCH_COMPACT_BREAKPOINT;
+
+  const fallbackPanelRef = scopeThreadRef(
+    EnvironmentId.make("workbench"),
+    ThreadId.make(`workbench:${props.drawerSyncKey ?? props.title}`),
   );
-  const syncKey = `${props.drawerSyncKey ?? "default"}:${props.initialCompactDrawerOpen === true ? "open" : "closed"}`;
-  const [drawerState, setDrawerState] = useState<{
-    readonly key: string;
-    readonly open: boolean;
-  }>(() => ({
-    key: syncKey,
-    open: props.initialCompactDrawerOpen === true,
-  }));
-  const drawerOpen =
-    drawerState.key === syncKey ? drawerState.open : props.initialCompactDrawerOpen === true;
-  const setDrawerOpen = (next: boolean) => {
-    setDrawerState({ key: syncKey, open: next });
-  };
+  const panelRef = props.panelRef ?? fallbackPanelRef;
+  const panelKey = scopedThreadKey(panelRef);
+  const hasRealEnvironment = props.panelRef !== undefined;
 
-  const toggleButtonRef = useRef<HTMLButtonElement | null>(null);
-  const drawerPanelRef = useRef<HTMLElement | null>(null);
-  const [draggingWidth, setDraggingWidth] = useState<number | null>(null);
-  const dragSessionRef = useRef<{
-    readonly startX: number;
-    readonly startWidth: number;
-    latestWidth: number;
-    moved: boolean;
-  } | null>(null);
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const serverConfig = useAtomValue(
+    serverEnvironment.configValueAtom(hasRealEnvironment ? panelRef.environmentId : null),
+  );
+  const canOperateTerminal = useEnvironmentScope(
+    hasRealEnvironment ? panelRef.environmentId : null,
+    AuthTerminalOperateScope,
+  );
+  const canOperatePreview = useEnvironmentScope(
+    hasRealEnvironment ? panelRef.environmentId : null,
+    AuthPreviewOperateScope,
+  );
+  const openPreview = useAtomCommand(previewEnvironment.open, { reportFailure: false });
+  const previewState = useThreadPreviewState(hasRealEnvironment ? panelRef : null);
+  const knownTerminalSessions = useKnownTerminalSessions({
+    environmentId: hasRealEnvironment ? panelRef.environmentId : null,
+    threadId: hasRealEnvironment ? panelRef.threadId : null,
+  });
+  const terminalActions = useThreadTerminalActions(
+    hasRealEnvironment ? panelRef : null,
+    props.activeProject ?? null,
+  );
 
-  const isResizing = draggingWidth !== null;
+  const rightPanelState = useRightPanelStore((state) =>
+    selectThreadRightPanelState(state.byThreadKey, panelRef),
+  );
+  const activeSurface =
+    rightPanelState.surfaces.find((surface) => surface.id === rightPanelState.activeSurfaceId) ??
+    null;
+  const rightPanelOpen = rightPanelState.isOpen && rightPanelState.surfaces.length > 0;
+  const rightPanelMaximized = rightPanelOpen && !sheet && rightPanelState.maximized === true;
+  const terminalUiState = useTerminalUiStateStore((state) =>
+    selectThreadTerminalUiState(state.terminalUiStateByThreadKey, panelRef),
+  );
 
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- measures container width so right panel clamps to containerWidth - 320 and switches to compact drawer below 820px
+  const filesAvailable = props.filesAvailable ?? props.activeProject != null;
+  const diffAvailable = props.diffAvailable ?? false;
+  const terminalAvailable = props.terminalAvailable ?? false;
+  const canRunTerminal = hasRealEnvironment && terminalAvailable && canOperateTerminal;
+  const browserAvailable =
+    hasRealEnvironment &&
+    canOperatePreview &&
+    (isPreviewSupportedInRuntime() ||
+      serverConfig?.environment.capabilities.serverBrowser === true ||
+      isPreviewAvailableFor(panelRef.environmentId));
+
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- measures container width to switch ChatRightPanel between inline and sheet below 820px
   useLayoutEffect(() => {
     if (rootElement === null) return;
     const apply = (width: number) => {
@@ -173,123 +226,355 @@ export function OrcaWorkbenchShell(props: {
     });
   }, [rootElement]);
 
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- tracks right panel horizontal drag across the owner window and persists width only when dragged
+  const hasWorkbenchHome = props.rightPanel !== null;
+  const shouldOpenDefault = props.defaultRightOpen !== false;
+  const shouldOpenInitialSettings = props.initialCompactDrawerOpen === true;
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- opens the default workbench-home tab once when a room or bot panel has no saved surfaces
   useEffect(() => {
-    if (!isResizing) return;
-    const onMouseMove = (event: globalThis.MouseEvent) => {
-      const session = dragSessionRef.current;
-      if (session === null) return;
-      const deltaX = session.startX - event.clientX;
-      if (Math.abs(deltaX) >= DRAG_MOVE_THRESHOLD_PX) {
-        session.moved = true;
+    if (!hasWorkbenchHome) return;
+    const store = useRightPanelStore.getState();
+    const current = store.byThreadKey[panelKey];
+    if (current === undefined) {
+      if (shouldOpenInitialSettings || (!sheet && shouldOpenDefault)) {
+        store.open(panelRef, "workbench-home");
       }
-      const next = clampWorkbenchRightWidth(session.startWidth + deltaX, containerWidth);
-      session.latestWidth = next;
-      setDraggingWidth(next);
-    };
-    const onMouseUp = () => {
-      const session = dragSessionRef.current;
-      dragSessionRef.current = null;
-      setDraggingWidth(null);
-      if (session !== null && session.moved) {
-        setSavedRightWidth(session.latestWidth);
-      }
-    };
-    ownerWindow.addEventListener("mousemove", onMouseMove);
-    ownerWindow.addEventListener("mouseup", onMouseUp);
-    return () => {
-      ownerWindow.removeEventListener("mousemove", onMouseMove);
-      ownerWindow.removeEventListener("mouseup", onMouseUp);
-    };
-  }, [containerWidth, isResizing, ownerWindow, setSavedRightWidth]);
-
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- focuses the compact modal drawer on open, traps Tab, handles Escape outside inputs/composing, and restores focus on close
-  useEffect(() => {
-    if (!compact || !drawerOpen) return;
-    const panel = drawerPanelRef.current;
-    if (panel === null) return;
-    const doc = panel.ownerDocument;
-    const previousFocus = doc.activeElement;
-    panel.focus();
-
-    const focusableElements = () => [
-      ...panel.querySelectorAll<HTMLElement>(
-        'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])',
-      ),
-    ];
-
-    const onKeyDown = (event: globalThis.KeyboardEvent) => {
-      if (event.isComposing || event.keyCode === 229 || event.defaultPrevented) return;
-      if (event.key === "Escape") {
-        if (isEditableElement(event.target)) return;
-        event.preventDefault();
-        setDrawerState({ key: syncKey, open: false });
-        return;
-      }
-      if (event.key !== "Tab") return;
-      const focusable = focusableElements();
-      if (focusable.length === 0) {
-        event.preventDefault();
-        panel.focus();
-        return;
-      }
-      const first = focusable[0]!;
-      const last = focusable[focusable.length - 1]!;
-      const active = doc.activeElement;
-      if (event.shiftKey && (active === first || active === panel)) {
-        event.preventDefault();
-        last.focus();
-      } else if (!event.shiftKey && active === last) {
-        event.preventDefault();
-        first.focus();
-      }
-    };
-    // Register in bubble phase so inner panes (detail/settings) can consume Escape first.
-    ownerWindow.addEventListener("keydown", onKeyDown);
-    return () => {
-      ownerWindow.removeEventListener("keydown", onKeyDown);
-      if (
-        previousFocus !== null &&
-        isElementOfAnyWindow(previousFocus) &&
-        previousFocus.isConnected &&
-        "focus" in previousFocus &&
-        typeof previousFocus.focus === "function"
-      ) {
-        previousFocus.focus();
-      } else {
-        toggleButtonRef.current?.focus();
-      }
-    };
-  }, [compact, drawerOpen, ownerWindow, syncKey]);
-
-  const effectiveWidth = clampWorkbenchRightWidth(draggingWidth ?? savedRightWidth, containerWidth);
-  const panelShown = compact ? drawerOpen : rightOpen;
-
-  const handleTogglePanel = () => {
-    if (compact) {
-      setDrawerOpen(!drawerOpen);
-    } else {
-      setRightOpen(!rightOpen);
-    }
-  };
-
-  const handleResizeMouseDown = (event: MouseEvent<HTMLDivElement>) => {
-    if (event.detail >= 2) {
-      event.preventDefault();
-      dragSessionRef.current = null;
-      setDraggingWidth(null);
-      setSavedRightWidth(WORKBENCH_RIGHT_DEFAULT_WIDTH);
       return;
     }
-    event.preventDefault();
-    dragSessionRef.current = {
-      startX: event.clientX,
-      startWidth: effectiveWidth,
-      latestWidth: effectiveWidth,
-      moved: false,
-    };
-    setDraggingWidth(effectiveWidth);
+    if (shouldOpenInitialSettings) {
+      store.open(panelRef, "workbench-home");
+    }
+  }, [hasWorkbenchHome, panelKey, panelRef, sheet, shouldOpenDefault, shouldOpenInitialSettings]);
+
+  const toggleTerminalDrawer = useStableCallback(() => {
+    if (!canRunTerminal) return;
+    const store = useTerminalUiStateStore.getState();
+    const nextOpen = !selectThreadTerminalUiState(store.terminalUiStateByThreadKey, panelRef)
+      .terminalOpen;
+    store.setTerminalOpen(panelRef, nextOpen);
+    if (nextOpen) focusActiveDrawerTerminal(panelRef);
+  });
+
+  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- registers terminal.toggle shortcut for the active workbench window
+  useEffect(() => {
+    if (!canRunTerminal) return;
+    return registerCommands(
+      {
+        "terminal.toggle": (event) => {
+          event.preventDefault();
+          toggleTerminalDrawer();
+        },
+      },
+      { view: ownerWindow },
+    );
+  }, [canRunTerminal, ownerWindow, toggleTerminalDrawer]);
+
+  const terminalLabelsById = new Map<string, string>();
+  for (const session of knownTerminalSessions ?? []) {
+    terminalLabelsById.set(
+      session.target.terminalId,
+      resolveTerminalSessionLabel(session.target.terminalId, session.state.summary, m),
+    );
+  }
+
+  const toggleRightPanel = useStableCallback(() => {
+    const store = useRightPanelStore.getState();
+    const current = selectThreadRightPanelState(store.byThreadKey, panelRef);
+    if (current.isOpen && current.surfaces.length > 0) {
+      store.setMaximized(panelRef, false);
+      store.close(panelRef);
+      return;
+    }
+    if (current.surfaces.length > 0) {
+      store.show(panelRef);
+      return;
+    }
+    if (hasWorkbenchHome) {
+      store.open(panelRef, "workbench-home");
+      return;
+    }
+    if (filesAvailable) {
+      store.open(panelRef, "files");
+    }
+  });
+
+  const toggleRightPanelMaximized = useStableCallback(() => {
+    const store = useRightPanelStore.getState();
+    const current = selectThreadRightPanelState(store.byThreadKey, panelRef);
+    store.setMaximized(panelRef, current.maximized !== true);
+  });
+
+  const closeRightPanel = useStableCallback(() => {
+    const store = useRightPanelStore.getState();
+    store.setMaximized(panelRef, false);
+    store.close(panelRef);
+  });
+
+  const openWorkbenchHome = useStableCallback(() => {
+    useRightPanelStore.getState().open(panelRef, "workbench-home");
+  });
+
+  const openFilesSurface = useStableCallback(() => {
+    if (!filesAvailable) return;
+    useRightPanelStore.getState().open(panelRef, "files");
+  });
+
+  const openDiffSurface = useStableCallback(() => {
+    if (!diffAvailable) return;
+    useRightPanelStore.getState().open(panelRef, "diff");
+  });
+
+  const openFileSurface = useStableCallback((relativePath: string, tabMode?: FileTabMode) => {
+    useRightPanelStore.getState().openFile(panelRef, relativePath, undefined, tabMode);
+  });
+
+  const keepFileSurface = useStableCallback((relativePath: string) => {
+    useRightPanelStore.getState().keepFile(panelRef, relativePath);
+  });
+
+  const openBrowserSurface = useStableCallback((profileId?: string) => {
+    if (!browserAvailable) return;
+    void addBrowserSurface({ threadRef: panelRef, openPreview, profileId });
+  });
+
+  const duplicateBrowserSurface = useStableCallback((surface: RightPanelSurface) => {
+    if (!browserAvailable || surface.kind !== "preview" || !surface.resourceId) return;
+    const snapshot = previewState.sessions[surface.resourceId];
+    void addBrowserSurface({
+      threadRef: panelRef,
+      openPreview,
+      ...(snapshot === undefined ? {} : { duplicateFrom: snapshot }),
+    });
+  });
+
+  const openDeviceSurface = useStableCallback(() => {
+    if (!hasRealEnvironment) return;
+    if (
+      needsDeviceSetup(
+        readLoadedDeviceState(panelRef.environmentId),
+        serverConfig?.settings ?? null,
+      )
+    ) {
+      openDeviceSetupDialog(panelKey);
+      return;
+    }
+    useRightPanelStore.getState().open(panelRef, "device");
+  });
+
+  const addPanelTerminalSurface = useStableCallback(() => {
+    if (!canRunTerminal || !props.activeWorkspaceRoot) return;
+    const launched = terminalActions.launchTerminal({
+      place: (terminalId) => useRightPanelStore.getState().openTerminal(panelRef, terminalId),
+      location: { cwd: props.activeWorkspaceRoot, worktreePath: null },
+    });
+    if (!launched) return;
+    focusTerminal(panelRef, launched.terminalId);
+    void launched.result;
+  });
+
+  const splitPanelTerminal = useStableCallback((direction: "horizontal" | "vertical") => {
+    if (!canRunTerminal || !props.activeWorkspaceRoot || activeSurface?.kind !== "terminal") {
+      return;
+    }
+    const surfaceId = activeSurface.id;
+    const launched = terminalActions.launchTerminal({
+      place: (terminalId) =>
+        useRightPanelStore.getState().splitTerminal(panelRef, surfaceId, terminalId, direction),
+      location: { cwd: props.activeWorkspaceRoot, worktreePath: null },
+    });
+    if (!launched) return;
+    focusTerminal(panelRef, launched.terminalId);
+    void launched.result;
+  });
+
+  const activatePanelTerminal = useStableCallback((terminalId: string) => {
+    if (activeSurface?.kind !== "terminal") return;
+    useRightPanelStore.getState().activateTerminal(panelRef, activeSurface.id, terminalId);
+    focusTerminal(panelRef, terminalId);
+  });
+
+  const closePanelTerminal = useStableCallback((terminalId: string) => {
+    if (!terminalActions.canWrite() || activeSurface?.kind !== "terminal") return;
+    terminalActions.closeTerminalSession(terminalId);
+    useRightPanelStore.getState().closeTerminal(panelRef, activeSurface.id, terminalId);
+    focusActivePanelTerminal(panelRef);
+  });
+
+  const closeSurface = useStableCallback((surface: RightPanelSurface) => {
+    if (surface.kind === "terminal" && terminalActions.canWrite()) {
+      for (const id of surface.terminalIds) terminalActions.closeTerminalSession(id);
+    }
+    useRightPanelStore.getState().closeSurface(panelRef, surface.id);
+  });
+
+  const closeSelectedSurfaces = useStableCallback((surfaces: readonly RightPanelSurface[]) => {
+    for (const surface of surfaces) {
+      if (surface.kind === "terminal" && terminalActions.canWrite()) {
+        for (const id of surface.terminalIds) terminalActions.closeTerminalSession(id);
+      }
+    }
+    useRightPanelStore.getState().closeSurfaces(
+      panelRef,
+      surfaces.map((surface) => surface.id),
+    );
+  });
+
+  const copyRightPanelFilePath = useStableCallback((relativePath: string) => {
+    const resolved = props.activeWorkspaceRoot
+      ? resolvePathLinkTarget(relativePath, props.activeWorkspaceRoot)
+      : relativePath;
+    void writeTextToClipboard(formatFilePathForClipboard(resolved));
+  });
+
+  const handleFilePendingChange = useStableCallback((relativePath: string, pending: boolean) => {
+    const surfaceId = `file:${relativePath}`;
+    setPendingFileSurfaceIds((current) => {
+      if (pending === current.has(surfaceId)) return current;
+      const next = new Set(current);
+      if (pending) next.add(surfaceId);
+      else next.delete(surfaceId);
+      return next;
+    });
+  });
+
+  const handleOpenInMainView = useStableCallback(
+    (surface: Extract<RightPanelSurface, { kind: "thread" | "linked-thread" }>) => {
+      const targetEnvId =
+        surface.kind === "linked-thread" ? surface.environmentId : panelRef.environmentId;
+      void navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: targetEnvId, threadId: surface.threadId },
+      });
+    },
+  );
+
+  const handleAddTerminalContext = useStableCallback((selection: TerminalContextSelection) => {
+    props.onAddTerminalContext?.(selection);
+  });
+
+  const getShortcutContext = useStableCallback((): ShortcutMatchContext => ({
+    terminalFocus: false,
+    terminalOpen: terminalUiState.terminalOpen,
+    rightPanelOpen,
+    previewOpen: rightPanelOpen && activeSurface?.kind === "preview",
+    previewFocus: false,
+    editableFocus: false,
+    modelPickerOpen: false,
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+  }));
+
+  const terminalShortcutLabel = shortcutLabelForCommand(keybindings, "terminal.toggle");
+  const rightPanelShortcutLabel = shortcutLabelForCommand(keybindings, "rightPanel.toggle");
+  const maximizeShortcutLabel = shortcutLabelForCommand(keybindings, "rightPanel.toggleMaximized");
+  const splitShortcutLabel = shortcutLabelForCommand(keybindings, "terminal.split") ?? undefined;
+  const splitVerticalShortcutLabel =
+    shortcutLabelForCommand(keybindings, "terminal.splitVertical") ?? undefined;
+  const newTerminalShortcutLabel =
+    shortcutLabelForCommand(keybindings, "terminal.new") ?? undefined;
+  const closeTerminalShortcutLabel =
+    shortcutLabelForCommand(keybindings, "terminal.close") ?? undefined;
+
+  const terminalLaunchContext =
+    props.activeWorkspaceRoot !== undefined
+      ? { cwd: props.activeWorkspaceRoot, worktreePath: null }
+      : null;
+
+  const sideChatParentPanel = {
+    hostRef: panelRef,
+    openToolDiff: openDiffSurface,
+    runShellCommand: () => {
+      if (!canRunTerminal) return;
+      useTerminalUiStateStore.getState().setTerminalOpen(panelRef, true);
+      focusActiveDrawerTerminal(panelRef);
+    },
   };
+
+  const panelControls = (
+    <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      {rightPanelOpen && !sheet ? (
+        <RightPanelMaximizeControl
+          maximized={rightPanelMaximized}
+          onToggle={toggleRightPanelMaximized}
+          shortcutLabel={maximizeShortcutLabel}
+        />
+      ) : null}
+      <PanelLayoutControls
+        showThreadPanelControl={false}
+        showTerminalControl={hasRealEnvironment}
+        showRightPanelControl
+        terminalAvailable={canRunTerminal}
+        terminalOpen={terminalUiState.terminalOpen}
+        terminalShortcutLabel={terminalShortcutLabel}
+        terminalUnavailableLabel={props.terminalDisabledReason ?? undefined}
+        threadPanelOpen={false}
+        threadPanelPresentation="inline"
+        threadPanelShortcutLabel={null}
+        rightPanelAvailable
+        rightPanelOpen={rightPanelOpen}
+        rightPanelShortcutLabel={rightPanelShortcutLabel}
+        onToggleTerminal={toggleTerminalDrawer}
+        onToggleThreadPanel={() => undefined}
+        onToggleRightPanel={toggleRightPanel}
+      />
+    </div>
+  );
+
+  const rightPanelContent =
+    activeSurface === null ? null : (
+      <RightPanelSurfaceContent
+        surface={activeSurface}
+        activeSurfaceId={activeSurface.id}
+        threadRef={panelRef}
+        serverThreadRef={props.diffThreadRef ?? null}
+        environmentId={panelRef.environmentId}
+        visible={rightPanelOpen}
+        composerDraftTarget={panelRef}
+        keybindings={keybindings}
+        previewScripts={props.activeProject?.scripts}
+        workspaceMutationId={null}
+        workspaceRevision={null}
+        getShortcutContext={getShortcutContext}
+        onSendAnnotation={() => undefined}
+        onCloseSurface={closeSurface}
+        workbenchHome={props.rightPanel}
+        sideChatParentPanel={sideChatParentPanel}
+        onOpenInMainView={handleOpenInMainView}
+        terminal={{
+          launchContext: terminalLaunchContext,
+          projectOverride: props.activeProject ?? null,
+          keybindings,
+          onAddTerminalContext: handleAddTerminalContext,
+          onSplitTerminal: () => splitPanelTerminal("horizontal"),
+          onSplitTerminalVertical: () => splitPanelTerminal("vertical"),
+          onNewTerminal: addPanelTerminalSurface,
+          onActiveTerminalChange: activatePanelTerminal,
+          onCloseTerminal: closePanelTerminal,
+          splitShortcutLabel,
+          splitVerticalShortcutLabel,
+          newShortcutLabel: newTerminalShortcutLabel,
+          closeShortcutLabel: closeTerminalShortcutLabel,
+        }}
+        pullRequest={{
+          capabilityKnown: true,
+          supported: false,
+          projectId: props.activeProject?.id ?? null,
+          pullRequests: [],
+          linkedPullRequest: null,
+          branchPullRequest: null,
+          onBack: undefined,
+        }}
+        issuesSupported={serverConfig?.environment.capabilities.issues === true}
+        files={{
+          projectId: props.activeProject?.id,
+          projectName: props.activeProject?.title ?? null,
+          workspaceRoot: props.activeWorkspaceRoot,
+          availableEditors: serverConfig?.availableEditors ?? [],
+          pendingSurfaceIds: pendingFileSurfaceIds,
+          onOpenFile: openFileSurface,
+          onPendingChange: handleFilePendingChange,
+        }}
+      />
+    );
 
   return (
     <SidebarInset
@@ -312,98 +597,103 @@ export function OrcaWorkbenchShell(props: {
               {props.headerActions}
             </div>
           )}
-          <Button
-            ref={toggleButtonRef}
-            size="icon-sm"
-            variant="ghost"
-            aria-label={panelShown ? gt`Hide activity panel` : gt`Show activity panel`}
-            aria-pressed={panelShown}
-            onClick={handleTogglePanel}
-          >
-            {panelShown ? (
-              <PanelRightCloseIcon aria-hidden="true" />
-            ) : (
-              <PanelRightOpenIcon aria-hidden="true" />
-            )}
-          </Button>
+          {panelControls}
         </WorkspacePageHeader>
 
-        <div className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          <div
-            inert={compact && drawerOpen}
-            className="flex min-h-0 min-w-0 flex-1 flex-col sm:min-w-[320px]"
-          >
-            {props.center}
-          </div>
-
-          {!compact && rightOpen ? (
-            <>
-              <div
-                role="separator"
-                tabIndex={0}
-                aria-orientation="vertical"
-                aria-valuenow={effectiveWidth}
-                aria-label={gt`Resize activity panel`}
-                className={cn(
-                  "group relative z-10 w-1.5 shrink-0 cursor-col-resize border-s border-border/70 outline-none focus-visible:bg-ring/15",
-                  isResizing && "bg-ring/15",
-                )}
-                onMouseDown={handleResizeMouseDown}
-                onKeyDown={(event) => {
-                  if (event.key === "ArrowLeft") {
-                    event.preventDefault();
-                    setSavedRightWidth(
-                      clampWorkbenchRightWidth(effectiveWidth + 16, containerWidth),
-                    );
-                  } else if (event.key === "ArrowRight") {
-                    event.preventDefault();
-                    setSavedRightWidth(
-                      clampWorkbenchRightWidth(effectiveWidth - 16, containerWidth),
-                    );
-                  }
-                }}
-              />
-              <aside
-                data-testid="orca-workbench-right-panel"
-                aria-label={gt`Activity and items`}
-                className="@container flex min-h-0 shrink-0 flex-col overflow-hidden bg-background"
-                style={{ width: `${effectiveWidth}px` }}
-              >
-                {props.rightPanel}
-              </aside>
-            </>
-          ) : null}
-
-          {compact && drawerOpen ? (
-            <div
-              className="absolute inset-0 z-30 flex justify-end bg-background/60"
-              onClick={() => setDrawerOpen(false)}
-            >
-              <aside
-                ref={drawerPanelRef}
-                role="dialog"
-                aria-modal="true"
-                aria-label={gt`Activity and items`}
-                tabIndex={-1}
-                data-testid="orca-workbench-right-drawer"
-                className="@container flex h-full w-[340px] max-w-[92%] flex-col overflow-hidden border-s border-border bg-background shadow-2xl outline-none"
-                onClick={(event) => event.stopPropagation()}
-              >
-                <div className="flex shrink-0 items-center justify-end border-b border-border/60 px-2 py-1">
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    aria-label={gt`Close panel`}
-                    onClick={() => setDrawerOpen(false)}
-                  >
-                    <XIcon aria-hidden="true" />
-                  </Button>
-                </div>
-                <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
-                  {props.rightPanel}
-                </div>
-              </aside>
+        <div
+          ref={setWorkspaceRowElement}
+          className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden"
+        >
+          {rightPanelMaximized ? null : (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col sm:min-w-[320px]">
+              <div className="flex min-h-0 min-w-0 flex-1 flex-col">{props.center}</div>
+              {canRunTerminal && terminalLaunchContext !== null ? (
+                <>
+                  <PersistentThreadTerminalDrawer
+                    active
+                    threadRef={panelRef}
+                    threadId={panelRef.threadId}
+                    composerHeight={0}
+                    launchContext={terminalLaunchContext}
+                    projectOverride={props.activeProject ?? null}
+                    splitShortcutLabel={splitShortcutLabel}
+                    splitVerticalShortcutLabel={splitVerticalShortcutLabel}
+                    newShortcutLabel={newTerminalShortcutLabel}
+                    closeShortcutLabel={closeTerminalShortcutLabel}
+                    keybindings={keybindings}
+                    onAddTerminalContext={handleAddTerminalContext}
+                  />
+                  <RightPanelTerminalReconciler threadRef={panelRef} />
+                </>
+              ) : null}
             </div>
+          )}
+
+          {rightPanelOpen ? (
+            <ChatRightPanel
+              open={rightPanelOpen}
+              sheet={sheet}
+              maximized={rightPanelMaximized}
+              workspaceLayoutElement={workspaceRowElement}
+              widthStorageKey={RIGHT_WIDTH_STORAGE_KEY}
+              sheetAnimationDurationMs={WORKBENCH_SHEET_ANIMATION_MS}
+              onCloseSheet={closeRightPanel}
+              keybindings={keybindings}
+              getShortcutContext={getShortcutContext}
+              layoutControls={sheet ? panelControls : undefined}
+              surfaces={rightPanelState.surfaces}
+              selectionScope={panelKey}
+              environmentId={hasRealEnvironment ? panelRef.environmentId : null}
+              activeSurfaceId={activeSurface?.id ?? null}
+              pendingSurfaceIds={pendingFileSurfaceIds}
+              previewSessions={previewState.sessions}
+              desktopByTabId={previewState.desktopByTabId}
+              terminalLabelsById={terminalLabelsById}
+              onActivate={(surface) =>
+                useRightPanelStore.getState().activateSurface(panelRef, surface.id)
+              }
+              onKeepFile={keepFileSurface}
+              onCloseSurface={closeSurface}
+              onCloseSelectedSurfaces={closeSelectedSurfaces}
+              onOpenInMainView={handleOpenInMainView}
+              onRenameDevice={(surfaceId, title) =>
+                useRightPanelStore.getState().renameDevice(panelRef, surfaceId, title)
+              }
+              onCloseOtherSurfaces={(surface) =>
+                useRightPanelStore.getState().closeOtherSurfaces(panelRef, surface.id)
+              }
+              onCloseSurfacesToRight={(surface) =>
+                useRightPanelStore.getState().closeSurfacesToRight(panelRef, surface.id)
+              }
+              onCloseAllSurfaces={() => useRightPanelStore.getState().closeAllSurfaces(panelRef)}
+              onMoveSurfaces={(surfaceIds, targetId) =>
+                useRightPanelStore.getState().moveSurfaces(panelRef, surfaceIds, targetId)
+              }
+              onCopyFilePath={copyRightPanelFilePath}
+              onDuplicateBrowser={duplicateBrowserSurface}
+              onAddBrowser={() => openBrowserSurface()}
+              onAddBrowserInProfile={(profileId) => openBrowserSurface(profileId)}
+              onAddTerminal={addPanelTerminalSurface}
+              onAddDiff={openDiffSurface}
+              onAddFiles={openFilesSurface}
+              onAddPullRequest={() => undefined}
+              onAddPullRequests={() => undefined}
+              onAddDevice={openDeviceSurface}
+              onAddWorkbenchHome={hasWorkbenchHome ? openWorkbenchHome : undefined}
+              browserAvailable={browserAvailable}
+              terminalAvailable={canRunTerminal}
+              diffAvailable={diffAvailable}
+              filesAvailable={filesAvailable}
+              pullRequestAvailable={false}
+              pullRequestsAvailable={false}
+              deviceAvailable={hasRealEnvironment}
+              workbenchHomeAvailable={hasWorkbenchHome}
+              filesDisabledReason={props.filesDisabledReason}
+              diffDisabledReason={props.diffDisabledReason}
+              terminalDisabledReason={props.terminalDisabledReason}
+            >
+              {rightPanelContent}
+            </ChatRightPanel>
           ) : null}
         </div>
       </div>
@@ -460,6 +750,7 @@ function ConnectedBotWorkbench(props: {
   const ownerWindow = useOwnerWindow();
   const now = useLiveMinuteNow();
   const { dismissed } = useDismissedRoomProposals();
+  const projects = useProjects();
 
   const botQuery = useEnvironmentQuery(
     botEnvironment.get({ environmentId: props.environmentId, input: { botId: props.botId } }),
@@ -525,6 +816,7 @@ function ConnectedBotWorkbench(props: {
     return (
       <OrcaWorkbenchShell
         title={gt`Bot`}
+        defaultRightOpen={false}
         center={
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
             <p role="alert" className="max-w-sm text-destructive text-sm">
@@ -543,6 +835,7 @@ function ConnectedBotWorkbench(props: {
     return (
       <OrcaWorkbenchShell
         title={gt`Bot`}
+        defaultRightOpen={false}
         center={
           <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
             <p role="status" className="text-sm text-muted-foreground">
@@ -567,11 +860,29 @@ function ConnectedBotWorkbench(props: {
       ),
   ).length;
 
+  const botPanelRef = scopeThreadRef(
+    props.environmentId,
+    bot.standaloneThreadId ?? ThreadId.make(`bot-workbench:${bot.botId}`),
+  );
+  const botThread =
+    bot.standaloneThreadId === null
+      ? undefined
+      : snapshot?.threads.find((thread) => thread.id === bot.standaloneThreadId);
+  const botProject =
+    botThread === undefined
+      ? null
+      : (projects.find(
+          (project) =>
+            project.environmentId === props.environmentId && project.id === botThread.projectId,
+        ) ?? null);
+  const botCwd = botThread?.worktreePath ?? botProject?.workspaceRoot;
+  const botDiffThreadRef =
+    bot.standaloneThreadId === null
+      ? null
+      : scopeThreadRef(props.environmentId, bot.standaloneThreadId);
+
   const openThread = (threadId: ThreadId) => {
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: props.environmentId, threadId },
-    });
+    useRightPanelStore.getState().openThread(botPanelRef, threadId);
   };
 
   const openRoom = (roomId: RoomId) => {
@@ -644,17 +955,21 @@ function ConnectedBotWorkbench(props: {
     </div>
   );
 
-  const botThread =
+  const botParentPanel =
     bot.standaloneThreadId === null
       ? undefined
-      : snapshot?.threads.find((thread) => thread.id === bot.standaloneThreadId);
-  const botCwd =
-    botThread?.worktreePath ??
-    snapshot?.projects.find((project) => project.id === botThread?.projectId)?.workspaceRoot;
-  const botPanelRef =
-    bot.standaloneThreadId === null
-      ? undefined
-      : scopeThreadRef(props.environmentId, bot.standaloneThreadId);
+      : {
+          hostRef: botPanelRef,
+          openToolDiff: (target: ToolCallDiffTarget) => {
+            useDiffPanelStore.getState().selectToolCall(botPanelRef, target);
+            useRightPanelStore.getState().open(botPanelRef, "diff");
+          },
+          runShellCommand: () => {
+            if (botProject === null) return;
+            useTerminalUiStateStore.getState().setTerminalOpen(botPanelRef, true);
+            focusActiveDrawerTerminal(botPanelRef);
+          },
+        };
 
   const rightPanel =
     current.mode === "settings" ? (
@@ -711,6 +1026,13 @@ function ConnectedBotWorkbench(props: {
     <OrcaWorkbenchShell
       title={bot.name}
       headerContent={botHeaderContent}
+      panelRef={botPanelRef}
+      diffThreadRef={botDiffThreadRef}
+      activeProject={botProject}
+      activeWorkspaceRoot={botCwd}
+      filesAvailable={botProject !== null}
+      diffAvailable={botDiffThreadRef !== null && botProject !== null}
+      terminalAvailable={botProject !== null}
       defaultRightOpen
       initialCompactDrawerOpen={props.initialRightView === "settings"}
       drawerSyncKey={scopeKey}
@@ -719,6 +1041,7 @@ function ConnectedBotWorkbench(props: {
           key={`${props.environmentId}:${bot.botId}`}
           environmentId={props.environmentId}
           bot={bot}
+          parentPanel={botParentPanel}
           onDeletedHard={() => {
             roomsQuery.refresh();
             void navigate({
@@ -747,6 +1070,7 @@ function ConnectedGroupWorkbench(props: {
   const ownerWindow = useOwnerWindow();
   const now = useLiveMinuteNow();
   const { dismissed } = useDismissedRoomProposals();
+  const projects = useProjects();
 
   const summaryQuery = useEnvironmentQuery(
     roomEnvironment.get({ environmentId: props.environmentId, input: { roomId: props.roomId } }),
@@ -787,6 +1111,21 @@ function ConnectedGroupWorkbench(props: {
   const initialMode: "items" | "settings" =
     props.memberSettingsId !== undefined ? "settings" : "items";
   const [addMemberOpen, setAddMemberOpen] = useState(false);
+  const [selectedFolderByRoom, setSelectedFolderByRoom] = useState<{
+    readonly roomId: RoomId;
+    readonly projectId: ProjectId | null;
+  }>({ roomId: props.roomId, projectId: null });
+  const composerHandleRef = useRef<RoomComposerHandle | null>(null);
+  const registerComposer = useStableCallback((handle: RoomComposerHandle | null) => {
+    composerHandleRef.current = handle;
+  });
+  const handleInsertTerminalContext = useStableCallback((selection: TerminalContextSelection) => {
+    const formatted = formatTerminalSelectionForRoom(selection);
+    if (formatted.length > 0) {
+      composerHandleRef.current?.insertText(formatted);
+    }
+  });
+
   const scopeKey = `${props.environmentId}:${props.roomId}:${props.memberSettingsId ?? ""}`;
   const [panelState, setPanelState] = useState<{
     readonly scope: string;
@@ -838,6 +1177,7 @@ function ConnectedGroupWorkbench(props: {
     return (
       <OrcaWorkbenchShell
         title={gt`Group`}
+        defaultRightOpen={false}
         center={
           <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-2 p-8 text-center">
             <p role="alert" className="max-w-sm text-destructive text-sm">
@@ -856,6 +1196,7 @@ function ConnectedGroupWorkbench(props: {
     return (
       <OrcaWorkbenchShell
         title={gt`Group`}
+        defaultRightOpen={false}
         center={
           <div className="flex min-h-0 flex-1 items-center justify-center p-8 text-center">
             <p role="status" className="text-sm text-muted-foreground">
@@ -872,17 +1213,25 @@ function ConnectedGroupWorkbench(props: {
   const legacyRoom = roomProjectBinding(summary.room) !== "project";
   const botById = new Map((botsQuery.data?.bots ?? []).map((bot) => [bot.botId, bot]));
   const members = activeRoomBotMembers(summary.members);
+  const roomPanelRef = scopeThreadRef(props.environmentId, summary.room.hostThreadId);
+  const selectedProjectId =
+    selectedFolderByRoom.roomId === props.roomId ? selectedFolderByRoom.projectId : null;
+  const workspaceCtx = resolveRoomWorkspaceContext({
+    environmentId: props.environmentId,
+    summary,
+    projects,
+    snapshot,
+    selectedProjectId,
+    resolve: m,
+  });
 
-  const openThread = (threadId: ThreadId) => {
-    void navigate({
-      to: "/$environmentId/$threadId",
-      params: { environmentId: props.environmentId, threadId },
-    });
+  const openThreadSideBySide = (threadId: ThreadId) => {
+    useRightPanelStore.getState().openThread(roomPanelRef, threadId);
   };
 
   const handleOpenLink = (link: WorkbenchItemLink) => {
     if (link.kind === "thread") {
-      openThread(link.ref as ThreadId);
+      openThreadSideBySide(link.ref as ThreadId);
     } else if (link.href !== undefined) {
       ownerWindow.open(link.href, "_blank", "noopener,noreferrer");
     }
@@ -901,7 +1250,7 @@ function ConnectedGroupWorkbench(props: {
     ledger,
     snapshot,
     dismissedProposals: dismissed,
-    onOpenThread: openThread,
+    onOpenThread: openThreadSideBySide,
     onFocusProposal: focusApprovalDock,
     now,
   });
@@ -995,6 +1344,11 @@ function ConnectedGroupWorkbench(props: {
   };
 
   const handleSelectMember = (memberId: string, botId: string | null) => {
+    const member = members.find((candidate) => candidate.memberId === memberId);
+    if (member !== undefined && !isPendingRoomThreadId(member.threadId)) {
+      openThreadSideBySide(member.threadId);
+      return;
+    }
     if (botId !== null && botById.has(botId)) {
       void navigate({
         to: "/bots/$botId",
@@ -1008,6 +1362,11 @@ function ConnectedGroupWorkbench(props: {
       params: { roomId: props.roomId },
       search: { env: props.environmentId, member: memberId },
     });
+  };
+
+  const openGroupSettings = () => {
+    updatePanel({ mode: "settings", selectedItemUid: null });
+    useRightPanelStore.getState().open(roomPanelRef, "workbench-home");
   };
 
   const groupStatusLabel = archived
@@ -1090,42 +1449,60 @@ function ConnectedGroupWorkbench(props: {
     </div>
   );
 
-  const groupHeaderActions = archived ? null : (
-    <Button
-      size="compact"
-      variant="ghost"
-      disabled={!canOperate || (summary.state.paused && legacyRoom)}
-      onClick={() => void handleTogglePause()}
-    >
-      {summary.state.paused ? (
-        <>
-          <PlayIcon aria-hidden="true" />
-          <T>Resume</T>
-        </>
-      ) : (
-        <>
-          <SquareIcon aria-hidden="true" />
-          <T>Stop</T>
-        </>
+  const groupHeaderActions = (
+    <>
+      {workspaceCtx.mode === "legacy-multi-folder" && workspaceCtx.mountedProjects.length > 1 ? (
+        <Select
+          value={workspaceCtx.activeProject?.id ?? ""}
+          onValueChange={(value) => {
+            if (typeof value !== "string") return;
+            setSelectedFolderByRoom({ roomId: props.roomId, projectId: ProjectId.make(value) });
+          }}
+        >
+          <SelectTrigger
+            size="sm"
+            className="w-auto max-w-44"
+            aria-label={gt`Active workspace folder`}
+          >
+            <FolderIcon className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+            <SelectValue>{workspaceCtx.activeProject?.title ?? gt`Folder`}</SelectValue>
+          </SelectTrigger>
+          <SelectPopup>
+            {workspaceCtx.mountedProjects.map((project) => (
+              <SelectItem key={project.id} value={project.id}>
+                {project.title}
+              </SelectItem>
+            ))}
+          </SelectPopup>
+        </Select>
+      ) : null}
+      {workspaceCtx.mode !== "bound" && !archived ? (
+        <Button size="compact" variant="outline" onClick={openGroupSettings}>
+          <T>Bind to project</T>
+        </Button>
+      ) : null}
+      {archived ? null : (
+        <Button
+          size="compact"
+          variant="ghost"
+          disabled={!canOperate || (summary.state.paused && legacyRoom)}
+          onClick={() => void handleTogglePause()}
+        >
+          {summary.state.paused ? (
+            <>
+              <PlayIcon aria-hidden="true" />
+              <T>Resume</T>
+            </>
+          ) : (
+            <>
+              <SquareIcon aria-hidden="true" />
+              <T>Stop</T>
+            </>
+          )}
+        </Button>
       )}
-    </Button>
+    </>
   );
-
-  const roomPanelRef = scopeThreadRef(props.environmentId, summary.room.hostThreadId);
-  const roomWorkspaceRoots = [
-    ...new Set(
-      [
-        summary.room.projectId,
-        ...roomMountedFolders(summary.room).map((folder) => folder.projectId),
-      ]
-        .map(
-          (projectId) =>
-            snapshot?.projects.find((project) => project.id === projectId)?.workspaceRoot,
-        )
-        .filter((root): root is string => Boolean(root)),
-    ),
-  ];
-  const roomPrimaryCwd = roomWorkspaceRoots[0];
 
   const rightPanel =
     current.mode === "settings" ? (
@@ -1149,9 +1526,9 @@ function ConnectedGroupWorkbench(props: {
         showOwner
         environmentId={props.environmentId}
         threadRef={roomPanelRef}
-        cwd={roomPrimaryCwd}
-        panelRoot={roomPrimaryCwd}
-        agentDirectories={() => roomWorkspaceRoots}
+        cwd={workspaceCtx.activeWorkspaceRoot}
+        panelRoot={workspaceCtx.activeWorkspaceRoot}
+        agentDirectories={() => workspaceCtx.allWorkspaceRoots}
         onBack={() => updatePanel({ selectedItemUid: null })}
         onOpenLink={handleOpenLink}
       />
@@ -1168,6 +1545,31 @@ function ConnectedGroupWorkbench(props: {
           }
           onOpenSettings={() => updatePanel({ mode: "settings", selectedItemUid: null })}
         />
+        {workspaceCtx.mode === "legacy-zero-folder" ? (
+          <div
+            data-testid="legacy-zero-folder-banner"
+            className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-foreground/[0.035] px-2.5 py-2 text-xs text-muted-foreground"
+          >
+            <span className="min-w-0 flex-1">
+              <T>Bind this room to a project folder to browse files, diffs, and terminals.</T>
+            </span>
+            <Button size="micro" variant="outline" onClick={openGroupSettings}>
+              <T>Bind</T>
+            </Button>
+          </div>
+        ) : workspaceCtx.mode === "legacy-multi-folder" ? (
+          <div
+            data-testid="legacy-multi-folder-banner"
+            className="mb-2 flex items-center justify-between gap-2 rounded-lg bg-foreground/[0.035] px-2.5 py-2 text-xs text-muted-foreground"
+          >
+            <span className="min-w-0 flex-1">
+              <T>Legacy multi-folder room · Bind to project</T>
+            </span>
+            <Button size="micro" variant="outline" onClick={openGroupSettings}>
+              <T>Bind</T>
+            </Button>
+          </div>
+        ) : null}
         <div className="mt-2 flex flex-col gap-3.5">
           <OrcaItemsList
             scopeKey={scopeKey}
@@ -1187,6 +1589,17 @@ function ConnectedGroupWorkbench(props: {
         title={summary.room.name}
         headerContent={groupHeaderContent}
         headerActions={groupHeaderActions}
+        panelRef={roomPanelRef}
+        diffThreadRef={workspaceCtx.diffThreadRef}
+        activeProject={workspaceCtx.activeProject}
+        activeWorkspaceRoot={workspaceCtx.activeWorkspaceRoot}
+        filesAvailable={workspaceCtx.filesAvailable}
+        diffAvailable={workspaceCtx.diffAvailable}
+        terminalAvailable={workspaceCtx.terminalAvailable}
+        filesDisabledReason={workspaceCtx.filesDisabledReason}
+        diffDisabledReason={workspaceCtx.diffDisabledReason}
+        terminalDisabledReason={workspaceCtx.terminalDisabledReason}
+        onAddTerminalContext={handleInsertTerminalContext}
         defaultRightOpen
         initialCompactDrawerOpen={props.memberSettingsId !== undefined}
         drawerSyncKey={scopeKey}
@@ -1206,7 +1619,10 @@ function ConnectedGroupWorkbench(props: {
               environmentId={props.environmentId}
               roomId={props.roomId}
               summary={summary}
-              onOpenThread={openThread}
+              panelRef={roomPanelRef}
+              activeWorkspaceRoot={workspaceCtx.activeWorkspaceRoot}
+              onOpenThread={openThreadSideBySide}
+              onRegisterComposer={registerComposer}
             />
           )
         }

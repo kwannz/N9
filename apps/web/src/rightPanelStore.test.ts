@@ -1031,6 +1031,44 @@ describe("rightPanelStore", () => {
     ).toBe(true);
   });
 
+  it("opens, migrates, sanitizes, and persists workbench-home surfaces alongside file and diff tabs", async () => {
+    const store = useRightPanelStore.getState();
+    store.open(refA, "workbench-home");
+    store.openFile(refA, "src/app.ts", 12);
+    store.open(refA, "diff");
+
+    let state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces.map((surface) => surface.id)).toEqual([
+      "workbench-home",
+      "file:src/app.ts",
+      "diff",
+    ]);
+    expect(state.activeSurfaceId).toBe("diff");
+
+    await reloadRightPanelStore();
+    state = selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA);
+    expect(state.surfaces).toContainEqual({ id: "workbench-home", kind: "workbench-home" });
+    expect(state.activeSurfaceId).toBe("diff");
+
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        "env-1:thread-A": {
+          isOpen: true,
+          activeSurfaceId: "workbench-home",
+          surfaces: [
+            { id: "workbench-home", kind: "workbench-home" },
+            { id: "bad-home", kind: "workbench-home" },
+            { id: "files", kind: "files" },
+          ],
+        },
+      },
+    });
+    expect(migrated.byThreadKey["env-1:thread-A"]?.surfaces).toEqual([
+      { id: "workbench-home", kind: "workbench-home" },
+      { id: "files", kind: "files" },
+    ]);
+  });
+
   it("∀ 弹出的面板：过滤 thread、linked-thread 与 n9-bots，并保持激活项有效", () => {
     const surfaceArb = fc.constantFrom<RightPanelSurface>(
       { id: "diff", kind: "diff" },

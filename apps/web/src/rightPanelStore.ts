@@ -32,6 +32,7 @@ const RIGHT_PANEL_KINDS = [
   "pull-requests",
   "subagents",
   "n9-bots",
+  "workbench-home",
   "issue",
   "thread",
   "linked-thread",
@@ -97,6 +98,7 @@ export type RightPanelSurface =
   | { id: "pull-requests"; kind: "pull-requests" }
   | { id: "subagents"; kind: "subagents" }
   | { id: "n9-bots"; kind: "n9-bots" }
+  | { id: "workbench-home"; kind: "workbench-home" }
   /**
    * An issue opened in the issues list's shared panel, or beside a thread. Like `pull-request`,
    * the reference lives in the id so several issues can stay open as peer tabs.
@@ -147,7 +149,7 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
 }
 
 const RIGHT_PANEL_STORAGE_KEY = "n9code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 17;
+const RIGHT_PANEL_STORAGE_VERSION = 18;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -355,6 +357,8 @@ const singletonSurface = (
       return { id: "subagents", kind };
     case "n9-bots":
       return { id: "n9-bots", kind };
+    case "workbench-home":
+      return { id: "workbench-home", kind };
     case "device":
       return { id: "device", kind };
   }
@@ -772,6 +776,9 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     }
                     if (surface.kind === "n9-bots") {
                       return surface.id === "n9-bots" ? [surface] : [];
+                    }
+                    if (surface.kind === "workbench-home") {
+                      return surface.id === "workbench-home" ? [surface] : [];
                     }
                     if (
                       (surface.kind === "file" || surface.kind === "files") &&
@@ -1752,6 +1759,16 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         ),
       }),
       migrate: migratePersistedRightPanelState,
+      merge: (persistedState, currentState) => {
+        if (!persistedState || typeof persistedState !== "object") return currentState;
+        const sanitized = migratePersistedRightPanelState(persistedState);
+        return {
+          ...currentState,
+          ...(persistedState as Partial<RightPanelStoreState>),
+          byThreadKey: sanitized.byThreadKey,
+          threadPanelVisibilityByThreadKey: sanitized.threadPanelVisibilityByThreadKey,
+        };
+      },
       onRehydrateStorage: () => (state) => {
         for (const thread of Object.values(state?.byThreadKey ?? {})) {
           for (const surface of thread.surfaces) {

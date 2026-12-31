@@ -2,6 +2,7 @@ import {
   BotId,
   BotTemplateId,
   BotTemplateVersionNumber,
+  EnvironmentId,
   MessageId,
   ProjectId,
   ProviderInstanceId,
@@ -14,12 +15,13 @@ import {
   type RoomSummary,
   type RoomWorkLedger,
 } from "@n9tools/contracts";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import * as DateTime from "effect/DateTime";
 import { describe, expect, it } from "vite-plus/test";
 
 import { botAvatarToneClass } from "./OrcaBotAvatar";
 import { clampSidebarBotsHeight, computeMaxSidebarBotsHeight } from "./OrcaBotsSidebarSplit";
-import { clampWorkbenchRightWidth } from "./OrcaWorkbenchShell";
+import { resolveRoomWorkspaceContext } from "./roomWorkspaceContext.logic";
 import {
   filterWorkbenchItems,
   formatShortRelativeAge,
@@ -225,7 +227,7 @@ describe("bot-workbench pure logic", () => {
     ).toEqual(["2"]);
   });
 
-  it("computes and clamps sidebar split height and right panel width against container floors", () => {
+  it("computes and clamps sidebar split height and resolves room workspace three-state matrix", () => {
     // 720px sidebar with 200px of fixed siblings reserves 120px for Projects -> max 400px.
     const maxSplit = computeMaxSidebarBotsHeight({
       parentHeight: 720,
@@ -236,11 +238,106 @@ describe("bot-workbench pure logic", () => {
     expect(clampSidebarBotsHeight(99999, maxSplit)).toBe(400);
     expect(clampSidebarBotsHeight(Number.NaN, maxSplit)).toBe(88);
 
-    // 840px workbench leaves 320px for center -> right panel capped at 520px instead of 560px.
-    expect(clampWorkbenchRightWidth(560, 840)).toBe(520);
-    expect(clampWorkbenchRightWidth(560, 1200)).toBe(560);
-    expect(clampWorkbenchRightWidth(100, 1200)).toBe(220);
-    expect(clampWorkbenchRightWidth(Number.NaN, 1200)).toBe(340);
+    const envId = EnvironmentId.make("env:1");
+    const projA = {
+      environmentId: envId,
+      id: ProjectId.make("proj:1"),
+      title: "App",
+      workspaceRoot: "/work/app",
+      scripts: [],
+    } as unknown as EnvironmentProject;
+    const projB = {
+      environmentId: envId,
+      id: ProjectId.make("proj:2"),
+      title: "Docs",
+      workspaceRoot: "/work/docs",
+      scripts: [],
+    } as unknown as EnvironmentProject;
+
+    // 1. Bound single-project room
+    const boundSummary = makeRoomSummary({ id: "room:bound", name: "Bound" });
+    const boundCtx = resolveRoomWorkspaceContext({
+      environmentId: envId,
+      summary: {
+        ...boundSummary,
+        room: { ...boundSummary.room, projectBinding: "project", hasHostThread: true },
+      },
+      projects: [projA, projB],
+      snapshot: null,
+    });
+    expect(boundCtx.mode).toBe("bound");
+    expect(boundCtx.activeWorkspaceRoot).toBe("/work/app");
+    expect(boundCtx.filesAvailable).toBe(true);
+    expect(boundCtx.diffAvailable).toBe(true);
+    expect(boundCtx.terminalAvailable).toBe(true);
+
+    // 2. Legacy multi-folder room with folder switching
+    const legacyMultiSummary: RoomSummary = {
+      ...boundSummary,
+      room: {
+        ...boundSummary.room,
+        projectBinding: "legacy",
+        hasHostThread: false,
+        folders: [projA.id, projB.id],
+      },
+    };
+    const multiSnapshot = {
+      threads: [
+        {
+          id: ThreadId.make("thread:alpha"),
+          projectId: projA.id,
+          worktreePath: null,
+        },
+      ],
+      archivedThreads: [],
+    } as unknown as OrchestrationV2ShellSnapshot;
+    const multiOnA = resolveRoomWorkspaceContext({
+      environmentId: envId,
+      summary: legacyMultiSummary,
+      projects: [projA, projB],
+      snapshot: multiSnapshot,
+      selectedProjectId: projA.id,
+    });
+    expect(multiOnA.mode).toBe("legacy-multi-folder");
+    expect(multiOnA.activeWorkspaceRoot).toBe("/work/app");
+    expect(multiOnA.filesAvailable).toBe(true);
+    expect(multiOnA.terminalAvailable).toBe(true);
+    expect(multiOnA.diffAvailable).toBe(true);
+
+    const multiOnB = resolveRoomWorkspaceContext({
+      environmentId: envId,
+      summary: legacyMultiSummary,
+      projects: [projA, projB],
+      snapshot: multiSnapshot,
+      selectedProjectId: projB.id,
+    });
+    expect(multiOnB.activeWorkspaceRoot).toBe("/work/docs");
+    expect(multiOnB.diffAvailable).toBe(false);
+    expect(multiOnB.diffDisabledReason).toContain("Bind this legacy room");
+
+    // 3. Legacy zero-folder room
+    const zeroSummary: RoomSummary = {
+      ...boundSummary,
+      room: {
+        ...boundSummary.room,
+        projectBinding: "legacy",
+        hasHostThread: false,
+        isZeroFolder: true,
+        folders: [],
+      },
+    };
+    const zeroCtx = resolveRoomWorkspaceContext({
+      environmentId: envId,
+      summary: zeroSummary,
+      projects: [projA, projB],
+      snapshot: null,
+    });
+    expect(zeroCtx.mode).toBe("legacy-zero-folder");
+    expect(zeroCtx.activeWorkspaceRoot).toBeUndefined();
+    expect(zeroCtx.filesAvailable).toBe(false);
+    expect(zeroCtx.diffAvailable).toBe(false);
+    expect(zeroCtx.terminalAvailable).toBe(false);
+    expect(zeroCtx.terminalDisabledReason).toContain("Bind this room");
   });
 
   it("builds and sorts unified sidebar rows for active bots and groups", () => {

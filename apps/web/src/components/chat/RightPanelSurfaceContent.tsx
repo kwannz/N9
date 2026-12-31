@@ -12,7 +12,8 @@ import type {
   ThreadPullRequestLink,
 } from "@n9tools/contracts";
 import { scopedThreadKey } from "@n9tools/client-runtime/environment";
-import { lazy, Suspense } from "react";
+import { isHostPath } from "@n9tools/shared/path";
+import { lazy, Suspense, type ReactNode } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
 import { ThreadSubagentsPanel } from "./ThreadSubagentsPanel";
@@ -105,6 +106,7 @@ export function RightPanelSurfaceContent(props: {
   readonly pullRequest: RightPanelPullRequestProps;
   readonly issuesSupported: boolean;
   readonly files: RightPanelFileProps;
+  readonly workbenchHome?: ReactNode | undefined;
   readonly sideChatParentPanel: SideChatParentPanel;
   readonly onBackToSubagents?: (() => void) | undefined;
   readonly onOpenInMainView?:
@@ -276,6 +278,8 @@ export function RightPanelSurfaceContent(props: {
           <ThreadN9BotsPanel key={scopedThreadKey(threadRef)} threadRef={threadRef} />
         </Suspense>
       );
+    case "workbench-home":
+      return props.workbenchHome ?? null;
     case "thread":
       // Not lazy: revealing a suspended tiptap editor tears down its view and crashes the composer.
       return (
@@ -325,12 +329,19 @@ export function RightPanelSurfaceContent(props: {
     case "file": {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
-      if (!attachment && (files.projectName === null || !files.workspaceRoot)) return null;
+      const hostFile = surface.kind === "file" && isHostPath(surface.relativePath);
+      if (!attachment && !hostFile && (files.projectName === null || !files.workspaceRoot)) {
+        return null;
+      }
       return (
         <Suspense fallback={fallback}>
           <FilePreviewPanel
             key={`${props.environmentId}:${
-              attachment ? `attachment:${attachment.id}` : files.workspaceRoot
+              attachment
+                ? `attachment:${attachment.id}`
+                : hostFile
+                  ? "host-file"
+                  : files.workspaceRoot
             }`}
             environmentId={props.environmentId}
             cwd={files.workspaceRoot ?? ""}

@@ -1,5 +1,7 @@
+import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
   BotId,
+  EnvironmentId,
   ProjectId,
   RoomId,
   RoomMemberId,
@@ -8,8 +10,9 @@ import {
 } from "@n9tools/contracts";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
+import { useRightPanelStore } from "../../rightPanelStore";
 import { render } from "../../../test/render";
 import { WorkspaceModeSwitcher } from "../chat/WorkspaceModeSwitcher";
 import { SidebarChromeFooter } from "../sidebar/SidebarChrome";
@@ -216,15 +219,22 @@ describe("Orca bot-workbench UI", () => {
     await expect.element(screen.getByTestId("orca-items-list")).toBeVisible();
   });
 
-  it("renders three-column shell on desktop and accessible auto-opening drawer on compact widths", async () => {
+  it("renders ChatRightPanel tabs, opens file preview tabs, toggles panel, and respects compact sheet & zero-folder gates", async () => {
+    useRightPanelStore.setState({ byThreadKey: {} });
+    const panelRef = scopeThreadRef(EnvironmentId.make("env-wb"), ThreadId.make("room-host:r1"));
     const container = document.createElement("div");
-    container.style.width = "1000px";
+    container.style.width = "1200px";
     container.style.height = "700px";
     document.body.append(container);
     await using screen = await render(
       <SidebarProvider>
         <OrcaWorkbenchShell
           title="Alpha Reviewer"
+          panelRef={panelRef}
+          filesAvailable={false}
+          diffAvailable={false}
+          terminalAvailable={false}
+          terminalDisabledReason="Bind this room to a project folder to open a terminal"
           center={<div>Center chat stream</div>}
           rightPanel={<div>Right activity panel</div>}
           defaultRightOpen
@@ -234,24 +244,41 @@ describe("Orca bot-workbench UI", () => {
     );
 
     await expect.element(screen.getByText("Center chat stream")).toBeVisible();
-    await expect.element(screen.getByTestId("orca-workbench-right-panel")).toBeVisible();
+    await expect.element(screen.getByText("Right activity panel")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Toggle terminal drawer" }))
+      .toBeDisabled();
 
-    await userEvent.click(screen.getByRole("button", { name: "Hide activity panel" }));
-    await expect.element(screen.getByTestId("orca-workbench-right-panel")).not.toBeInTheDocument();
+    // Opening a file link adds a File Preview tab alongside Items and switches to it.
+    useRightPanelStore.getState().openFile(panelRef, "/work/report.md", 12);
+    await expect
+      .element(screen.getByRole("button", { name: "report.md", exact: true }))
+      .toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Items", exact: true }));
+    await expect.element(screen.getByText("Right activity panel")).toBeVisible();
 
-    await userEvent.click(screen.getByRole("button", { name: "Show activity panel" }));
-    await expect.element(screen.getByTestId("orca-workbench-right-panel")).toBeVisible();
+    // Right panel toggle closes and reopens the panel.
+    await userEvent.click(screen.getByRole("button", { name: "Toggle right panel" }));
+    await expect.element(screen.getByText("Right activity panel")).not.toBeInTheDocument();
+
+    await userEvent.click(screen.getByRole("button", { name: "Toggle right panel" }));
+    await expect.element(screen.getByText("Right activity panel")).toBeVisible();
     container.remove();
 
-    // Compact width (<820px) with initialCompactDrawerOpen opens the modal drawer and ignores Escape in inputs.
+    // Compact width (<820px) with initialCompactDrawerOpen opens the sheet panel cleanly.
+    const compactRef = scopeThreadRef(
+      EnvironmentId.make("env-wb"),
+      ThreadId.make("room-host:compact"),
+    );
     const compactContainer = document.createElement("div");
     compactContainer.style.width = "600px";
     compactContainer.style.height = "700px";
     document.body.append(compactContainer);
-    await using compactScreen = await render(
+    await using _compactScreen = await render(
       <SidebarProvider>
         <OrcaWorkbenchShell
           title="Alpha Reviewer"
+          panelRef={compactRef}
           center={<div>Compact center</div>}
           rightPanel={<input aria-label="Settings input" />}
           initialCompactDrawerOpen
@@ -261,16 +288,8 @@ describe("Orca bot-workbench UI", () => {
       { container: compactContainer },
     );
 
-    await expect.element(compactScreen.getByTestId("orca-workbench-right-drawer")).toBeVisible();
-    const input = compactScreen.getByRole("textbox", { name: "Settings input" });
-    await userEvent.click(input);
-    await userEvent.keyboard("{Escape}");
-    await expect.element(compactScreen.getByTestId("orca-workbench-right-drawer")).toBeVisible();
-
-    await userEvent.click(compactScreen.getByRole("button", { name: "Close panel" }));
-    await expect
-      .element(compactScreen.getByTestId("orca-workbench-right-drawer"))
-      .not.toBeInTheDocument();
+    // RightPanelSheet mounts in a portal on document.body, so query via page.
+    await expect.element(page.getByRole("textbox", { name: "Settings input" })).toBeVisible();
     compactContainer.remove();
   });
 

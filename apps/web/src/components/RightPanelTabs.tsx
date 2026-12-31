@@ -63,6 +63,7 @@ import {
   FileDiff,
   Files,
   Globe2,
+  ListChecks,
   MessagesSquare,
   Plus,
   TerminalSquare,
@@ -205,6 +206,8 @@ export interface RightPanelTabsProps {
   onAddN9Bots?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent outside bot/group workbenches. */
+  onAddWorkbenchHome?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -216,8 +219,12 @@ export interface RightPanelTabsProps {
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
   n9BotsAvailable?: boolean;
   sideChatAvailable?: boolean;
+  workbenchHomeAvailable?: boolean;
   /** Overrides the default reason while side chats are available but cannot start. */
   sideChatDisabledReason?: string | null;
+  filesDisabledReason?: string | null | undefined;
+  diffDisabledReason?: string | null | undefined;
+  terminalDisabledReason?: string | null | undefined;
   pullRequestStatusSeeds?: Readonly<Record<string, PullRequestTabStatusSeed>>;
   children: ReactNode;
 }
@@ -404,6 +411,8 @@ function RightPanelEmptyState(props: {
   onAddN9Bots?: (() => void) | undefined;
   /** Absent where side chats are not offered. */
   onAddSideChat?: (() => void) | undefined;
+  /** Absent outside bot/group workbenches. */
+  onAddWorkbenchHome?: (() => void) | undefined;
   browserAvailable: boolean;
   terminalAvailable: boolean;
   diffAvailable: boolean;
@@ -414,13 +423,30 @@ function RightPanelEmptyState(props: {
   subagentsAvailable: boolean;
   n9BotsAvailable: boolean;
   sideChatAvailable: boolean;
+  workbenchHomeAvailable?: boolean | undefined;
   sideChatDisabledReason: string | null;
+  filesDisabledReason?: string | null | undefined;
+  diffDisabledReason?: string | null | undefined;
+  terminalDisabledReason?: string | null | undefined;
 }) {
   const gt = useGT();
   const messages = useMessages();
   const [highlight, setHighlight] = useState(-1);
 
   const actions = [
+    ...(props.onAddWorkbenchHome
+      ? [
+          {
+            label: msg("Items"),
+            description: msg("Activity, approvals, and settings for this workbench."),
+            icon: ListChecks,
+            shortcut: "I",
+            available: props.workbenchHomeAvailable !== false,
+            disabledReason: "",
+            onClick: props.onAddWorkbenchHome,
+          },
+        ]
+      : []),
     {
       label: msg("Browser"),
       icon: Globe2,
@@ -435,7 +461,7 @@ function RightPanelEmptyState(props: {
       icon: TerminalSquare,
       shortcut: "T",
       available: props.terminalAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.terminal),
+      disabledReason: props.terminalDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.terminal),
       onClick: props.onAddTerminal,
     },
     {
@@ -443,7 +469,7 @@ function RightPanelEmptyState(props: {
       icon: Files,
       shortcut: "F",
       available: props.filesAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.files),
+      disabledReason: props.filesDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.files),
       onPreload: preloadFilePreviewPanel,
       onClick: props.onAddFiles,
     },
@@ -452,7 +478,7 @@ function RightPanelEmptyState(props: {
       icon: FileDiff,
       shortcut: "D",
       available: props.diffAvailable,
-      disabledReason: messages(SURFACE_UNAVAILABLE_HINTS.diff),
+      disabledReason: props.diffDisabledReason ?? messages(SURFACE_UNAVAILABLE_HINTS.diff),
       onPreload: preloadDiffPanel,
       onClick: props.onAddDiff,
     },
@@ -728,6 +754,8 @@ function surfaceTitle(
       return resolve(msg("Subagents"));
     case "n9-bots":
       return resolve(msg("N9 Bots"));
+    case "workbench-home":
+      return resolve(msg("Items"));
     case "issue":
       // A git host numbers its issues; a tracker with keys of its own, such as Linear, names them.
       return /^\d+$/.test(surface.key) ? `#${surface.key}` : surface.key;
@@ -847,6 +875,8 @@ function SurfaceIcon({
       );
     case "n9-bots":
       return <MessagesSquare className="size-3 shrink-0" />;
+    case "workbench-home":
+      return <ListChecks className="size-3 shrink-0" />;
     case "issue":
       return <IssueSurfaceIcon surface={surface} environmentId={environmentId} />;
     case "thread":
@@ -1479,6 +1509,18 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   };
 
   const addSurfaceActions = [
+    ...(props.onAddWorkbenchHome
+      ? [
+          {
+            label: msg("Items"),
+            icon: ListChecks,
+            shortcut: "I",
+            available: props.workbenchHomeAvailable !== false,
+            disabledReason: "",
+            onClick: props.onAddWorkbenchHome,
+          },
+        ]
+      : []),
     {
       label: msg("Browser"),
       icon: Globe2,
@@ -1493,7 +1535,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       icon: TerminalSquare,
       shortcut: "T",
       available: props.terminalAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.terminal),
+      disabledReason: props.terminalDisabledReason ?? messages(SURFACE_DISABLED_REASONS.terminal),
       onClick: props.onAddTerminal,
     },
     {
@@ -1501,7 +1543,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       icon: Files,
       shortcut: "F",
       available: props.filesAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.files),
+      disabledReason: props.filesDisabledReason ?? messages(SURFACE_DISABLED_REASONS.files),
       onPreload: preloadFilePreviewPanel,
       onClick: props.onAddFiles,
     },
@@ -1510,7 +1552,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       icon: FileDiff,
       shortcut: "D",
       available: props.diffAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.diff),
+      disabledReason: props.diffDisabledReason ?? messages(SURFACE_DISABLED_REASONS.diff),
       onPreload: preloadDiffPanel,
       onClick: props.onAddDiff,
     },
@@ -2122,6 +2164,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             onAddSubagents={props.onAddSubagents}
             onAddN9Bots={props.onAddN9Bots}
             onAddSideChat={props.onAddSideChat}
+            onAddWorkbenchHome={props.onAddWorkbenchHome}
             browserAvailable={props.browserAvailable}
             terminalAvailable={props.terminalAvailable}
             diffAvailable={props.diffAvailable}
@@ -2132,7 +2175,11 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
             subagentsAvailable={props.subagentsAvailable === true}
             n9BotsAvailable={props.n9BotsAvailable === true}
             sideChatAvailable={props.sideChatAvailable === true}
+            workbenchHomeAvailable={props.workbenchHomeAvailable}
             sideChatDisabledReason={props.sideChatDisabledReason ?? null}
+            filesDisabledReason={props.filesDisabledReason}
+            diffDisabledReason={props.diffDisabledReason}
+            terminalDisabledReason={props.terminalDisabledReason}
           />
         ) : (
           props.children

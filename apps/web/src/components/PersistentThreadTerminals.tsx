@@ -6,6 +6,7 @@ import {
   type ThreadId,
 } from "@n9tools/contracts";
 import { scopeProjectRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@n9tools/shared/projectScripts";
 import { resolveTerminalSessionLabel } from "@n9tools/shared/terminalLabelsCopy";
 import { useMessages } from "gt-react";
@@ -54,6 +55,7 @@ interface PersistentThreadTerminalDrawerProps {
   active: boolean;
   composerHeight: number;
   launchContext: PersistentTerminalLaunchContext | null;
+  projectOverride?: EnvironmentProject | null | undefined;
   splitShortcutLabel: string | undefined;
   splitVerticalShortcutLabel: string | undefined;
   newShortcutLabel: string | undefined;
@@ -68,6 +70,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   active,
   composerHeight,
   launchContext,
+  projectOverride,
   splitShortcutLabel,
   splitVerticalShortcutLabel,
   newShortcutLabel,
@@ -77,7 +80,7 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
 }: PersistentThreadTerminalDrawerProps) {
   const messages = useMessages();
   const canOperateTerminal = useEnvironmentScope(threadRef.environmentId, AuthTerminalOperateScope);
-  const terminalActions = useThreadTerminalActions(threadRef);
+  const terminalActions = useThreadTerminalActions(threadRef, projectOverride);
   const serverThread = useQuietThreadShell(threadRef);
   const draftThread = useComposerDraftStore((store) => store.getDraftThreadByRef(threadRef));
   const projectRef = serverThread
@@ -85,7 +88,8 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
     : draftThread
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
-  const project = useProject(projectRef);
+  const resolvedProject = useProject(projectRef);
+  const project = projectOverride ?? resolvedProject;
   const terminalUiState = useTerminalUiStateStore((state) =>
     selectThreadTerminalUiState(state.terminalUiStateByThreadKey, threadRef),
   );
@@ -260,6 +264,7 @@ export interface PersistentThreadTerminalPanelProps {
   threadRef: ScopedThreadRef;
   surface: Extract<RightPanelSurface, { kind: "terminal" }>;
   launchContext: PersistentTerminalLaunchContext | null;
+  projectOverride?: EnvironmentProject | null | undefined;
   keybindings: ResolvedKeybindingsConfig;
   onAddTerminalContext: (selection: TerminalContextSelection) => void;
   onSplitTerminal: () => void;
@@ -278,6 +283,7 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
   threadRef,
   surface,
   launchContext,
+  projectOverride,
   keybindings,
   onAddTerminalContext,
   onSplitTerminal,
@@ -298,7 +304,8 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
     : draftThread
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
-  const project = useProject(projectRef);
+  const resolvedProject = useProject(projectRef);
+  const project = projectOverride ?? resolvedProject;
   const knownTerminalSessions = useKnownTerminalSessions({
     environmentId: threadRef.environmentId,
     threadId: threadRef.threadId,

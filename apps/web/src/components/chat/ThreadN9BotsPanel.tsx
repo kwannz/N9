@@ -29,8 +29,9 @@ import { environmentSnapshotAtom } from "../../state/shell";
 import { serverEnvironment } from "../../state/server";
 import { useQuietThreadShell } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { useRightPanelStore } from "../../rightPanelStore";
+import { OrcaGroupChatPane } from "../bot-workbench/OrcaGroupChatPane";
 import { AddMemberDialog } from "../rooms/AddMemberDialog";
-import { RoomView } from "../rooms/RoomView";
 import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { botTemplateEnvironment, roomEnvironment } from "../rooms/roomAtoms";
 import { roomCommandFailure } from "../rooms/roomCommandResult";
@@ -539,21 +540,16 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
               {cardError}
             </p>
           )}
-          <RoomView
+          <OrcaGroupChatPane
             key={activeRoom.room.id}
             environmentId={threadRef.environmentId}
             roomId={activeRoom.room.id}
-            compact
-            hostPanelRef={threadRef}
-            onAddMember={() => {
-              if (activeRoomBound) setAddingMemberRoomId(activeRoom.room.id);
-            }}
-            onDeleted={() => {
-              setAddingMemberRoomId(null);
-              // The just-created fallback would otherwise bring the deleted room back.
-              setCreatedRoom(null);
-              updateSelection({ roomId: null });
-            }}
+            summary={activeRoom}
+            panelRef={threadRef}
+            activeWorkspaceRoot={projectWorkspaceRoot}
+            onOpenThread={(memberThreadId) =>
+              useRightPanelStore.getState().openThread(threadRef, memberThreadId)
+            }
           />
           {activeRoomBound ? (
             <AddMemberDialog

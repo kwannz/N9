@@ -4,6 +4,7 @@ import {
   type ScopedThreadRef,
 } from "@n9tools/contracts";
 import { scopeProjectRef } from "@n9tools/client-runtime/environment";
+import type { EnvironmentProject } from "@n9tools/client-runtime/state/shell";
 import { isAtomCommandInterrupted } from "@n9tools/client-runtime/state/runtime";
 import { projectScriptCwd, projectScriptRuntimeEnv } from "@n9tools/shared/projectScripts";
 import { nextTerminalId } from "@n9tools/shared/terminalLabels";
@@ -27,7 +28,10 @@ export interface TerminalLaunchLocation {
 }
 
 /** Allocate terminal ids and launch locations centrally so all surfaces share one view of sessions. */
-export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
+export function useThreadTerminalActions(
+  threadRef: ScopedThreadRef | null,
+  projectOverride?: EnvironmentProject | null,
+) {
   const openTerminalCommand = useAtomCommand(terminalEnvironment.open, "terminal open");
   const writeTerminal = useAtomCommand(terminalEnvironment.write, "terminal write");
   const closeTerminalCommand = useAtomCommand(terminalEnvironment.close, "terminal close");
@@ -40,7 +44,8 @@ export function useThreadTerminalActions(threadRef: ScopedThreadRef | null) {
     : draftThread
       ? scopeProjectRef(draftThread.environmentId, draftThread.projectId)
       : null;
-  const project = useProject(projectRef);
+  const resolvedProject = useProject(projectRef);
+  const project = projectOverride ?? resolvedProject;
   const threadWorktreePath = serverThread?.worktreePath ?? draftThread?.worktreePath ?? null;
   const knownSessions = useKnownTerminalSessions({
     environmentId: threadRef?.environmentId ?? null,

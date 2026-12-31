@@ -46,6 +46,7 @@ const EMPTY_STATE: BotChatLocalState = {
 export function OrcaBotChatPane(props: {
   readonly environmentId: EnvironmentId;
   readonly bot: Bot;
+  readonly parentPanel?: SideChatParentPanel | undefined;
   readonly onDeletedHard: () => void;
 }) {
   const gt = useGT();
@@ -187,13 +188,14 @@ export function OrcaBotChatPane(props: {
     });
   };
   const embeddedPanel: SideChatParentPanel | undefined =
-    activeThreadId === null
+    props.parentPanel ??
+    (activeThreadId === null
       ? undefined
       : {
           hostRef: scopeThreadRef(props.environmentId, activeThreadId),
           openToolDiff: openFullThread,
           runShellCommand: openFullThread,
-        };
+        });
 
   const disabledReason = isDeleted
     ? gt`This Bot has been deleted. Restore it to send new messages.`
