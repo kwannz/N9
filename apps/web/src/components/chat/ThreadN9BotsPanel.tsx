@@ -19,7 +19,7 @@ import {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages } from "gt-react";
-import { ArrowUpRightIcon, BotIcon, PlusIcon } from "lucide-react";
+import { ArrowUpRightIcon, BotIcon, PlusIcon, UserPlusIcon } from "lucide-react";
 import { useEffect, useState } from "react";
 
 import { useEnvironmentSettings } from "../../hooks/useSettings";
@@ -312,6 +312,20 @@ export function ThreadN9BotsPanel({ threadRef }: { readonly threadRef: ScopedThr
             </h2>
           )}
         </div>
+        {activeRoom !== null &&
+        activeRoomBound &&
+        activeRoom.room.archivedAt === null &&
+        !showCard ? (
+          <Button
+            size="compact"
+            variant="outline"
+            disabled={!canInstantiate || submitting}
+            onClick={() => setAddingMemberRoomId(activeRoom.room.id)}
+          >
+            <UserPlusIcon aria-hidden />
+            <T>Add member</T>
+          </Button>
+        ) : null}
         <Button
           size="compact"
           variant="outline"

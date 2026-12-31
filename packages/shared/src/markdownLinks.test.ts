@@ -337,6 +337,10 @@ describe("relativeFilePathMatches", () => {
     ["检查（apps/web/src/index.css）和 docs/plan.md。", ["apps/web/src/index.css", "docs/plan.md"]],
     ["see src/a.ts—the handler", ["src/a.ts"]],
     ["build ops/Dockerfile next", ["ops/Dockerfile"]],
+    [
+      "check docker/Dockerfile:12 and src/app-v1.2.0.ts",
+      ["docker/Dockerfile:12", "src/app-v1.2.0.ts"],
+    ],
   ])("matches bare relative file paths in %s", (text, expected) => {
     expect(relativeFilePathMatches(text).map((match) => match.path)).toEqual(expected);
   });
@@ -344,9 +348,12 @@ describe("relativeFilePathMatches", () => {
   it.each([
     "release v1.2.3 is out",
     "tag release/v1.2.3 is frozen",
+    "tag release/v1.2.0-rc.alpha is frozen",
     "visit https://a.com/b.ts or http://example.com/a/b.ts:10",
     "mail mailto:user@a.com/b.ts or user@a.com/b.ts",
     "open github.com/org/repo.ts",
+    "serve localhost/index.html or 192.168.1.1/admin.php",
+    "protocols TCP/IP:80 and HTTP/2:443 with I/W217:220 error/code:404 on 2026/12:30",
     "ratio 1/2 and 9.5/10 on 10/20/2026",
     "choose yes/no and/or maybe",
     "absolute /home/user/report.md stays for absolute matcher",

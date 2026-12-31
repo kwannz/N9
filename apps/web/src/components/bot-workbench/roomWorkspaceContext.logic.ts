@@ -11,12 +11,16 @@ import {
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type ProjectId,
+  type RoomMember,
+  type RoomMessageAuthor,
   type RoomSummary,
   type ScopedThreadRef,
 } from "@n9tools/contracts";
+import { isHostPath } from "@n9tools/shared/path";
 import { msg, type Msg } from "gt-react";
 
 import { m, type MessageResolver } from "../../i18n/messages";
+import type { RightPanelSurface } from "../../rightPanelStore";
 
 export type RoomWorkspaceMode = "bound" | "legacy-multi-folder" | "legacy-zero-folder";
 
@@ -175,4 +179,96 @@ export function resolveRoomWorkspaceContext(input: {
     diffDisabledReason: memberDiffThreadRef !== null ? null : resolve(DISABLED_DIFF_LEGACY_MULTI),
     terminalDisabledReason: null,
   };
+}
+
+/**
+ * Surfaces tied to the previous active folder in a legacy multi-folder room:
+ * relative workspace file tabs (which would 404 under the new workspaceRoot)
+ * and the diff tab when the newly selected folder has no diff thread.
+ */
+export function surfacesToCloseOnFolderSwitch(
+  surfaces: ReadonlyArray<RightPanelSurface>,
+  nextDiffAvailable: boolean,
+): ReadonlyArray<string> {
+  const ids: string[] = [];
+  for (const surface of surfaces) {
+    if (
+      surface.kind === "file" &&
+      surface.attachment === undefined &&
+      !isHostPath(surface.relativePath)
+    ) {
+      ids.push(surface.id);
+    } else if (surface.kind === "diff" && !nextDiffAvailable) {
+      ids.push(surface.id);
+    }
+  }
+  return ids;
+}
+
+/**
+ * Matches a room message author to an active bot member. Falls back to display
+ * name only when exactly one active bot member has that name (ambiguous names return undefined).
+ */
+export function resolveAuthorMember(
+  author: RoomMessageAuthor,
+  members: readonly RoomMember[],
+): RoomMember | undefined {
+  if (author.kind !== "bot") return undefined;
+  const activeBots = members.filter(
+    (member) => member.kind === "bot" && member.status !== "removed",
+  );
+  if ("instanceId" in author && author.instanceId !== undefined) {
+    const byInstance = activeBots.find((member) => member.instanceId === author.instanceId);
+    if (byInstance !== undefined) return byInstance;
+  }
+  if (author.botId !== undefined) {
+    const byBotId = activeBots.find(
+      (member) => member.sourceBotId === author.botId || member.botId === author.botId,
+    );
+    if (byBotId !== undefined) return byBotId;
+  }
+  const byName = activeBots.filter((member) => member.name === author.name);
+  return byName.length === 1 ? byName[0] : undefined;
+}
+
+/**
+ * Collects unique workspace directories relevant to a Bot across its standalone
+ * workspace and every active room it belongs to, for resolving relative file links.
+ */
+export function collectBotAgentDirectories(input: {
+  readonly environmentId: EnvironmentId;
+  readonly botId: string;
+  readonly botCwd: string | undefined;
+  readonly rooms: ReadonlyArray<RoomSummary>;
+  readonly projects: ReadonlyArray<EnvironmentProject>;
+  readonly snapshot: OrchestrationV2ShellSnapshot | null;
+}): ReadonlyArray<string> {
+  const dirs: string[] = [];
+  const seen = new Set<string>();
+  const addDir = (dir: string | null | undefined) => {
+    if (!dir || seen.has(dir)) return;
+    seen.add(dir);
+    dirs.push(dir);
+  };
+  addDir(input.botCwd);
+  for (const summary of input.rooms) {
+    if (summary.room.archivedAt !== null) continue;
+    const isMember = summary.members.some(
+      (member) =>
+        member.kind === "bot" &&
+        member.status !== "removed" &&
+        (member.sourceBotId === input.botId || member.botId === input.botId),
+    );
+    if (!isMember) continue;
+    const ctx = resolveRoomWorkspaceContext({
+      environmentId: input.environmentId,
+      summary,
+      projects: input.projects,
+      snapshot: input.snapshot,
+    });
+    for (const root of ctx.allWorkspaceRoots) {
+      addDir(root);
+    }
+  }
+  return dirs;
 }

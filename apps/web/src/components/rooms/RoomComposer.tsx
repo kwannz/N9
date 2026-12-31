@@ -19,7 +19,7 @@ import {
   useRef,
   useState,
   type KeyboardEvent,
-  type RefObject,
+  type Ref,
 } from "react";
 
 import { Button } from "../ui/button";
@@ -54,7 +54,7 @@ export function RoomComposer(props: {
   readonly onPostStart: (text: string) => string;
   readonly onPostFailed: (localId: string) => void;
   readonly onPostSettled: (localId: string, utteranceNumber?: number) => void | Promise<void>;
-  readonly composerRef?: RefObject<RoomComposerHandle | null> | undefined;
+  readonly composerRef?: Ref<RoomComposerHandle> | undefined;
 }) {
   const gt = useGT();
   const post = useAtomCommand(roomEnvironment.postMessage, { reportFailure: false });
@@ -69,47 +69,47 @@ export function RoomComposer(props: {
     initialRoomEmptyMentionNoticeState(""),
   );
 
-  const focusAtEnd = (nextLength: number) => {
+  const focusAtEnd = () => {
     requestAnimationFrame(() => {
       const textarea = textareaRef.current;
       if (textarea === null) return;
+      const end = textarea.value.length;
       textarea.focus();
-      textarea.setSelectionRange(nextLength, nextLength);
+      textarea.setSelectionRange(end, end);
     });
   };
 
   useImperativeHandle(props.composerRef, () => ({
     insertMention: (name: string) => {
       const prefix = `@${name} `;
-      let nextLength = prefix.length;
+      const base = textareaRef.current?.value ?? draft;
+      const nextValue = base.startsWith(prefix)
+        ? base
+        : base.trim().length === 0
+          ? prefix
+          : `${base.trimEnd()} ${prefix}`;
       setDraft((current) => {
-        if (current.startsWith(prefix)) {
-          nextLength = current.length;
-          return current;
-        }
-        const next = current.trim().length === 0 ? prefix : `${current.trimEnd()} ${prefix}`;
-        nextLength = next.length;
-        return next;
+        if (current.startsWith(prefix)) return current;
+        return current.trim().length === 0 ? prefix : `${current.trimEnd()} ${prefix}`;
       });
-      setCaret(nextLength);
+      setCaret(nextValue.length);
       setActiveIndex(0);
       setClosedToken(null);
       setEmptyMentionNotice((current) => clearRoomEmptyMentionNotice(current));
-      focusAtEnd(nextLength);
+      focusAtEnd();
     },
     insertText: (text: string) => {
       const trimmed = text.trim();
       if (trimmed.length === 0) return;
-      let nextLength = trimmed.length;
-      setDraft((current) => {
-        const next = current.trim().length === 0 ? trimmed : `${current.trimEnd()}\n\n${trimmed}`;
-        nextLength = next.length;
-        return next;
-      });
-      setCaret(nextLength);
+      const base = textareaRef.current?.value ?? draft;
+      const nextValue = base.trim().length === 0 ? trimmed : `${base.trimEnd()}\n\n${trimmed}`;
+      setDraft((current) =>
+        current.trim().length === 0 ? trimmed : `${current.trimEnd()}\n\n${trimmed}`,
+      );
+      setCaret(nextValue.length);
       setActiveIndex(0);
       setClosedToken(null);
-      focusAtEnd(nextLength);
+      focusAtEnd();
     },
   }));
   const botMemberCount = props.members.filter((member) => member.kind === "bot").length;

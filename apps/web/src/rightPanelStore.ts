@@ -789,6 +789,12 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       surface = rest;
                     }
                     if (surface.kind === "file") {
+                      if (
+                        typeof surface.id !== "string" ||
+                        typeof surface.relativePath !== "string"
+                      ) {
+                        return [];
+                      }
                       const revealLine =
                         typeof surface.revealLine === "number" &&
                         Number.isFinite(surface.revealLine)
@@ -1764,9 +1770,9 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
         const sanitized = migratePersistedRightPanelState(persistedState);
         return {
           ...currentState,
-          ...(persistedState as Partial<RightPanelStoreState>),
           byThreadKey: sanitized.byThreadKey,
           threadPanelVisibilityByThreadKey: sanitized.threadPanelVisibilityByThreadKey,
+          terminalObservationsByThreadKey: sanitizeTerminalObservations(persistedState),
         };
       },
       onRehydrateStorage: () => (state) => {
@@ -1808,10 +1814,58 @@ useRightPanelStore.subscribe((next, previous) => {
   }
 });
 
+function sanitizeTerminalObservations(
+  persistedState: unknown,
+): Record<string, PanelTerminalObservation> {
+  if (
+    !persistedState ||
+    typeof persistedState !== "object" ||
+    !("terminalObservationsByThreadKey" in persistedState) ||
+    !persistedState.terminalObservationsByThreadKey ||
+    typeof persistedState.terminalObservationsByThreadKey !== "object"
+  ) {
+    return {};
+  }
+  return Object.fromEntries(
+    Object.entries(
+      persistedState.terminalObservationsByThreadKey as Record<string, unknown>,
+    ).flatMap(([threadKey, observation]) => {
+      if (!observation || typeof observation !== "object") return [];
+      const record = observation as Record<string, unknown>;
+      if (
+        typeof record.snapshotId !== "string" ||
+        !Array.isArray(record.ids) ||
+        !record.ids.every((id): id is string => typeof id === "string")
+      ) {
+        return [];
+      }
+      return [[threadKey, { snapshotId: record.snapshotId, ids: [...record.ids] }]];
+    }),
+  );
+}
+
 function isConversationSurface(surface: RightPanelSurface) {
   return (
     surface.kind === "thread" || surface.kind === "linked-thread" || surface.kind === "n9-bots"
   );
+}
+
+/**
+ * Strips `workbench-home` for surfaces without a workbench host (such as ChatView and pop-outs),
+ * falling back to remaining valid tabs or closing the panel when none remain.
+ */
+export function withoutWorkbenchHomeSurface(state: ThreadRightPanelState): ThreadRightPanelState {
+  const surfaces = state.surfaces.filter((surface) => surface.kind !== "workbench-home");
+  if (surfaces.length === state.surfaces.length) return state;
+  if (surfaces.length === 0) return EMPTY_THREAD_STATE;
+  if (
+    state.activeSurfaceId === null ||
+    surfaces.some((surface) => surface.id === state.activeSurfaceId)
+  ) {
+    return { ...state, surfaces };
+  }
+  const fallback = surfaces[0];
+  return fallback ? { ...state, surfaces, activeSurfaceId: fallback.id } : EMPTY_THREAD_STATE;
 }
 
 /**

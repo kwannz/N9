@@ -8,6 +8,7 @@ import { resolveShortcutCommand } from "../../keybindings";
 import { type MessageResolver } from "../../i18n/messages";
 
 import {
+  buildKeybindingCommandOptions,
   buildKeybindingRows,
   buildWhenVariableOptions,
   filterKeybindingRows,
@@ -307,5 +308,18 @@ describe("KeybindingsSettings.logic", () => {
         when: "",
       }),
     ).toEqual(["Chat: New Local"]);
+  });
+
+  it("hides retired workspaceMode.agentBot from command options and rows", () => {
+    const config = compileResolvedKeybindingsConfig([
+      { command: "workspaceMode.coding", key: "mod+1" },
+      { command: "workspaceMode.agentBot", key: "mod+2" },
+      { command: "workspaceMode.canvas", key: "mod+3" },
+    ]);
+    expect(buildKeybindingCommandOptions(config)).not.toContain("workspaceMode.agentBot");
+    expect(buildKeybindingRows(config, "Linux x86_64").map((row) => row.command)).toEqual([
+      "workspaceMode.canvas",
+      "workspaceMode.coding",
+    ]);
   });
 });

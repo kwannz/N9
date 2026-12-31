@@ -94,7 +94,11 @@ import {
   OrcaItemsFilterMenu,
   type OrcaGroupHeaderMember,
 } from "./OrcaPanelChrome";
-import { resolveRoomWorkspaceContext } from "./roomWorkspaceContext.logic";
+import {
+  collectBotAgentDirectories,
+  resolveRoomWorkspaceContext,
+  surfacesToCloseOnFolderSwitch,
+} from "./roomWorkspaceContext.logic";
 import {
   WORKBENCH_ITEM_DEFAULT_STALE_DAYS,
   WORKBENCH_ITEM_NO_FILTER,
@@ -509,7 +513,7 @@ export function OrcaWorkbenchShell(props: {
         threadPanelOpen={false}
         threadPanelPresentation="inline"
         threadPanelShortcutLabel={null}
-        rightPanelAvailable
+        rightPanelAvailable={hasRealEnvironment || hasWorkbenchHome}
         rightPanelOpen={rightPanelOpen}
         rightPanelShortcutLabel={rightPanelShortcutLabel}
         onToggleTerminal={toggleTerminalDrawer}
@@ -629,7 +633,7 @@ export function OrcaWorkbenchShell(props: {
             </div>
           )}
 
-          {rightPanelOpen ? (
+          {rightPanelOpen || sheet ? (
             <ChatRightPanel
               open={rightPanelOpen}
               sheet={sheet}
@@ -876,6 +880,14 @@ function ConnectedBotWorkbench(props: {
             project.environmentId === props.environmentId && project.id === botThread.projectId,
         ) ?? null);
   const botCwd = botThread?.worktreePath ?? botProject?.workspaceRoot;
+  const botAgentDirectories = collectBotAgentDirectories({
+    environmentId: props.environmentId,
+    botId: bot.botId,
+    botCwd,
+    rooms,
+    projects,
+    snapshot,
+  });
   const botDiffThreadRef =
     bot.standaloneThreadId === null
       ? null
@@ -995,6 +1007,7 @@ function ConnectedBotWorkbench(props: {
         threadRef={botPanelRef}
         cwd={botCwd}
         panelRoot={botCwd}
+        agentDirectories={() => botAgentDirectories}
         onBack={() => updatePanel({ selectedItemUid: null })}
         onOpenLink={handleOpenLink}
       />
@@ -1456,7 +1469,25 @@ function ConnectedGroupWorkbench(props: {
           value={workspaceCtx.activeProject?.id ?? ""}
           onValueChange={(value) => {
             if (typeof value !== "string") return;
-            setSelectedFolderByRoom({ roomId: props.roomId, projectId: ProjectId.make(value) });
+            const nextProjectId = ProjectId.make(value);
+            setSelectedFolderByRoom({ roomId: props.roomId, projectId: nextProjectId });
+            const nextCtx = resolveRoomWorkspaceContext({
+              environmentId: props.environmentId,
+              summary,
+              projects,
+              snapshot,
+              selectedProjectId: nextProjectId,
+              resolve: m,
+            });
+            const store = useRightPanelStore.getState();
+            const currentPanel = selectThreadRightPanelState(store.byThreadKey, roomPanelRef);
+            const toClose = surfacesToCloseOnFolderSwitch(
+              currentPanel.surfaces,
+              nextCtx.diffAvailable,
+            );
+            if (toClose.length > 0) {
+              store.closeSurfaces(roomPanelRef, toClose);
+            }
           }}
         >
           <SelectTrigger

@@ -117,13 +117,12 @@ export const PersistentThreadTerminalDrawer = memo(function PersistentThreadTerm
   for (const session of drawerTerminalSessions) {
     const summary = session.state.summary;
     if (!project || !summary) continue;
-    const worktreePathForLaunch =
-      launchContext !== null ? launchContext.worktreePath : summary.worktreePath;
+    const worktreePathForLaunch = summary.worktreePath;
     terminalLaunchLocationsById.set(session.target.terminalId, {
-      cwd: launchContext?.cwd ?? summary.cwd,
+      cwd: summary.cwd,
       worktreePath: worktreePathForLaunch,
       runtimeEnv: projectScriptRuntimeEnv({
-        project: { cwd: project.workspaceRoot },
+        project: { cwd: summary.cwd },
         worktreePath: worktreePathForLaunch,
       }),
     });
@@ -314,18 +313,24 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
   const activeSummary =
     knownTerminalSessions?.find((session) => session.target.terminalId === surface.activeTerminalId)
       ?.state.summary ?? null;
-  const worktreePath = resolveTerminalWorktreePath({
-    launchContext,
-    summary: activeSummary,
-    threadWorktreePath,
-  });
+  const worktreePath =
+    activeSummary !== null
+      ? activeSummary.worktreePath
+      : resolveTerminalWorktreePath({
+          launchContext,
+          summary: activeSummary,
+          threadWorktreePath,
+        });
   const cwd =
-    launchContext?.cwd ??
     activeSummary?.cwd ??
+    launchContext?.cwd ??
     (project ? projectScriptCwd({ project: { cwd: project.workspaceRoot }, worktreePath }) : null);
-  const runtimeEnv = project
-    ? projectScriptRuntimeEnv({ project: { cwd: project.workspaceRoot }, worktreePath })
-    : {};
+  const runtimeEnv =
+    activeSummary !== null
+      ? projectScriptRuntimeEnv({ project: { cwd: activeSummary.cwd }, worktreePath })
+      : project
+        ? projectScriptRuntimeEnv({ project: { cwd: project.workspaceRoot }, worktreePath })
+        : {};
   const terminalLabelsById = new Map<string, string>();
   const terminalLaunchLocationsById = new Map<string, TerminalLaunchLocationWithEnv>();
   for (const terminalId of surface.terminalIds) {
@@ -334,22 +339,25 @@ export const PersistentThreadTerminalPanel = memo(function PersistentThreadTermi
         .summary ?? null;
     terminalLabelsById.set(terminalId, resolveTerminalSessionLabel(terminalId, summary, messages));
     if (!project) continue;
-    const terminalWorktreePath = resolveTerminalWorktreePath({
-      launchContext,
-      summary,
-      threadWorktreePath,
-    });
+    const terminalWorktreePath =
+      summary !== null
+        ? summary.worktreePath
+        : resolveTerminalWorktreePath({
+            launchContext,
+            summary,
+            threadWorktreePath,
+          });
     terminalLaunchLocationsById.set(terminalId, {
       cwd:
-        launchContext?.cwd ??
         summary?.cwd ??
+        launchContext?.cwd ??
         projectScriptCwd({
           project: { cwd: project.workspaceRoot },
           worktreePath: terminalWorktreePath,
         }),
       worktreePath: terminalWorktreePath,
       runtimeEnv: projectScriptRuntimeEnv({
-        project: { cwd: project.workspaceRoot },
+        project: { cwd: summary?.cwd ?? project.workspaceRoot },
         worktreePath: terminalWorktreePath,
       }),
     });

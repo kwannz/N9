@@ -21,7 +21,13 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { botAvatarToneClass } from "./OrcaBotAvatar";
 import { clampSidebarBotsHeight, computeMaxSidebarBotsHeight } from "./OrcaBotsSidebarSplit";
-import { resolveRoomWorkspaceContext } from "./roomWorkspaceContext.logic";
+import {
+  collectBotAgentDirectories,
+  resolveAuthorMember,
+  resolveRoomWorkspaceContext,
+  surfacesToCloseOnFolderSwitch,
+} from "./roomWorkspaceContext.logic";
+import { hostFileFallbackCwd, isBlockedHostFilePath } from "../chat/RightPanelSurfaceContent";
 import {
   filterWorkbenchItems,
   formatShortRelativeAge,
@@ -548,5 +554,149 @@ describe("bot-workbench pure logic", () => {
     ]);
     expect(botProjected.workingCount).toBe(0);
     expect(botProjected.items).toHaveLength(0);
+  });
+
+  it("computes non-empty host file fallback cwd and blocks unsafe SMB paths", () => {
+    expect(hostFileFallbackCwd("/work/report.md")).toBe("/work");
+    expect(hostFileFallbackCwd("/report.md")).toBe("/");
+    expect(hostFileFallbackCwd("/")).toBe("/");
+    expect(hostFileFallbackCwd("C:\\work\\report.md")).toBe("C:\\work");
+    expect(hostFileFallbackCwd("C:\\report.md")).toBe("C:\\");
+    expect(hostFileFallbackCwd("C:/report.md")).toBe("C:/");
+    expect(hostFileFallbackCwd("~/docs/notes.md")).toBe("~/docs");
+    expect(hostFileFallbackCwd("~/notes.md")).toBe("~/");
+    expect(hostFileFallbackCwd("\\\\wsl.localhost\\Ubuntu\\home\\a.md")).toBe(
+      "\\\\wsl.localhost\\Ubuntu\\home",
+    );
+    expect(isBlockedHostFilePath("\\\\evil\\share\\a.txt")).toBe(true);
+    expect(isBlockedHostFilePath("//evil/share/a.txt")).toBe(true);
+    expect(isBlockedHostFilePath("\\\\wsl.localhost\\Ubuntu\\home\\a.md")).toBe(false);
+    expect(isBlockedHostFilePath("/work/report.md")).toBe(false);
+  });
+
+  it("closes mismatched relative file tabs and unavailable diff tabs on multi-folder switch", () => {
+    const surfaces = [
+      { id: "workbench-home", kind: "workbench-home" },
+      { id: "files", kind: "files" },
+      {
+        id: "file:src/app.ts",
+        kind: "file",
+        relativePath: "src/app.ts",
+        revealLine: null,
+        revealRequestId: 0,
+      },
+      {
+        id: "file:/abs/report.md",
+        kind: "file",
+        relativePath: "/abs/report.md",
+        revealLine: null,
+        revealRequestId: 0,
+      },
+      { id: "diff", kind: "diff" },
+    ] as const;
+
+    expect(surfacesToCloseOnFolderSwitch(surfaces, false)).toEqual(["file:src/app.ts", "diff"]);
+    expect(surfacesToCloseOnFolderSwitch(surfaces, true)).toEqual(["file:src/app.ts"]);
+  });
+
+  it("resolves author members safely without misattributing duplicate names and collects bot agent directories", () => {
+    const envId = EnvironmentId.make("env:1");
+    const roomId = RoomId.make("room:dup");
+    const botA = {
+      roomId,
+      memberId: RoomMemberId.make("m:1"),
+      kind: "bot" as const,
+      botId: BotId.make("bot:1"),
+      sourceBotId: BotId.make("bot:1"),
+      status: "active" as const,
+      threadId: ThreadId.make("thread:1"),
+      threads: [],
+      name: "Reviewer",
+      joinedAt: "2026-07-10T09:00:00.000Z",
+    };
+    const botB = {
+      ...botA,
+      memberId: RoomMemberId.make("m:2"),
+      botId: BotId.make("bot:2"),
+      sourceBotId: BotId.make("bot:2"),
+      threadId: ThreadId.make("thread:2"),
+    };
+    const uniqueBot = {
+      ...botA,
+      memberId: RoomMemberId.make("m:3"),
+      botId: BotId.make("bot:3"),
+      sourceBotId: BotId.make("bot:3"),
+      name: "Solo",
+    };
+
+    // Duplicate active bot names return undefined when author botId does not match any member.
+    expect(
+      resolveAuthorMember({ kind: "bot", botId: BotId.make("bot:unknown"), name: "Reviewer" }, [
+        botA,
+        botB,
+        uniqueBot,
+      ]),
+    ).toBeUndefined();
+    // Unique active bot name resolves cleanly.
+    expect(
+      resolveAuthorMember({ kind: "bot", botId: BotId.make("bot:unknown"), name: "Solo" }, [
+        botA,
+        botB,
+        uniqueBot,
+      ])?.memberId,
+    ).toBe(uniqueBot.memberId);
+    // Removed bot is skipped so the remaining active bot with that name matches uniquely.
+    expect(
+      resolveAuthorMember({ kind: "bot", botId: BotId.make("bot:unknown"), name: "Reviewer" }, [
+        { ...botA, status: "removed" },
+        botB,
+      ])?.memberId,
+    ).toBe(botB.memberId);
+
+    const projA = {
+      environmentId: envId,
+      id: ProjectId.make("proj:1"),
+      title: "App",
+      workspaceRoot: "/work/app",
+      scripts: [],
+    } as unknown as EnvironmentProject;
+    const projB = {
+      environmentId: envId,
+      id: ProjectId.make("proj:2"),
+      title: "Docs",
+      workspaceRoot: "/work/docs",
+      scripts: [],
+    } as unknown as EnvironmentProject;
+    const activeRoom = makeRoomSummary({ id: "room:active", name: "Active" });
+    const archivedRoom = makeRoomSummary({ id: "room:archived", name: "Archived" });
+    const dirs = collectBotAgentDirectories({
+      environmentId: envId,
+      botId: "bot:alpha",
+      botCwd: "/work/standalone",
+      rooms: [
+        {
+          ...activeRoom,
+          room: {
+            ...activeRoom.room,
+            projectBinding: "project",
+            projectId: projA.id,
+            folders: [projA.id],
+          },
+        },
+        {
+          ...archivedRoom,
+          room: {
+            ...archivedRoom.room,
+            projectBinding: "project",
+            projectId: projB.id,
+            folders: [projB.id],
+            archivedAt: "2026-07-10T10:00:00.000Z",
+          },
+        },
+      ],
+      projects: [projA, projB],
+      snapshot: null,
+    });
+    expect(dirs).toEqual(["/work/standalone", "/work/app"]);
   });
 });

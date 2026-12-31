@@ -316,20 +316,27 @@ export function groupKeybindingRows(
   });
 }
 
+const HIDDEN_KEYBINDING_COMMANDS: ReadonlySet<KeybindingCommand> = new Set([
+  "workspaceMode.agentBot",
+]);
+
 export function buildKeybindingRows(
   keybindings: ResolvedKeybindingsConfig,
   platform = navigator.platform,
   sendShortcut: ClientSettings["sendShortcut"] = "enter",
   resolve: MessageResolver = m,
 ): ReadonlyArray<KeybindingRow> {
+  const visibleKeybindings = keybindings.filter(
+    (binding) => !HIDDEN_KEYBINDING_COMMANDS.has(binding.command),
+  );
   // Multiline sending can use either shortcut; settings have no active composer prompt.
   const modifierModes =
     sendShortcut === "mod-enter-multiline" ? [false, true] : [sendShortcut === "mod-enter"];
-  const previewLabels = keybindings.map(() => new Set<string>());
+  const previewLabels = visibleKeybindings.map(() => new Set<string>());
   for (const composerRequiresModifier of modifierModes) {
     const laterBindings = new Set<string>();
-    for (let index = keybindings.length - 1; index >= 0; index--) {
-      const binding = keybindings[index]!;
+    for (let index = visibleKeybindings.length - 1; index >= 0; index--) {
+      const binding = visibleKeybindings[index]!;
       const when = whenAstToExpression(binding.whenAst);
       if (when === "false") continue;
       const shortcut = shortcutForContext(binding, { composerRequiresModifier });
@@ -343,8 +350,8 @@ export function buildKeybindingRows(
     }
   }
   const rowsById = new Map<string, KeybindingRow>();
-  for (const [index, binding] of keybindings.entries()) {
-    const defaultBinding = defaultBindingForBinding(binding, keybindings);
+  for (const [index, binding] of visibleKeybindings.entries()) {
+    const defaultBinding = defaultBindingForBinding(binding, visibleKeybindings);
     const key = shortcutToKeybindingInput(binding.shortcut);
     const when = whenAstToExpression(binding.whenAst);
     const id = keybindingRowId(binding.command, key, when);
@@ -481,6 +488,9 @@ export function buildKeybindingCommandOptions(
   for (const binding of keybindings) {
     commands.add(binding.command);
   }
+  for (const hidden of HIDDEN_KEYBINDING_COMMANDS) {
+    commands.delete(hidden);
+  }
   return [...commands].toSorted((left, right) =>
     compareCommands(left, right, (command) => commandLabel(command, resolve)),
   );
@@ -498,7 +508,6 @@ const COMMAND_LABELS: Partial<Record<KeybindingCommand, string>> = {
   "thread.editQueuedMessage": msg("Queue: Edit Last Queued Message"),
   "thread.copyReference": msg("Copy Link: Right Panel or Thread"),
   "workspaceMode.coding": msg("Workspace Mode: Coding"),
-  "workspaceMode.agentBot": msg("Workspace Mode: AgentBot (ANC)"),
   "workspaceMode.canvas": msg("Workspace Mode: Canvas"),
   "sidebar.toggle": msg("Sidebar: Toggle"),
   "navigation.back": msg("Navigation: Back"),

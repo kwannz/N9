@@ -639,9 +639,17 @@ function ConnectedGroupSettingsSections(props: {
   const status = overview !== null ? "ready" : contextQuery.error === null ? "loading" : "failed";
   const projectBound = roomProjectBinding(summary.room) === "project";
   const canEditMembers = props.canEdit && projectBound;
-  const [expandedMemberId, setExpandedMemberId] = useState<string | null>(
-    props.highlightMemberId ?? null,
-  );
+  const [expandedState, setExpandedState] = useState<{
+    readonly scope: string | undefined;
+    readonly memberId: string | null;
+  }>(() => ({
+    scope: props.highlightMemberId,
+    memberId: props.highlightMemberId ?? null,
+  }));
+  const expandedMemberId =
+    expandedState.scope === props.highlightMemberId
+      ? expandedState.memberId
+      : (props.highlightMemberId ?? null);
 
   return (
     <>
@@ -676,8 +684,7 @@ function ConnectedGroupSettingsSections(props: {
       {instanceMembers.length > 0 ? (
         <SettingsInsetGroup title={<T>Member settings & heartbeats</T>}>
           {instanceMembers.map((member) => {
-            const expanded =
-              expandedMemberId === member.memberId || props.highlightMemberId === member.memberId;
+            const expanded = expandedMemberId === member.memberId;
             return (
               <div
                 key={member.memberId}
@@ -692,9 +699,10 @@ function ConnectedGroupSettingsSections(props: {
                     props.highlightMemberId === member.memberId && "bg-accent/70",
                   )}
                   onClick={() =>
-                    setExpandedMemberId((current) =>
-                      current === member.memberId ? null : member.memberId,
-                    )
+                    setExpandedState({
+                      scope: props.highlightMemberId,
+                      memberId: expanded ? null : member.memberId,
+                    })
                   }
                 >
                   <OrcaBotAvatar

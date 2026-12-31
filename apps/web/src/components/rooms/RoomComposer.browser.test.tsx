@@ -62,8 +62,9 @@ vi.mock(
 );
 
 import "~/index.css";
+import { useState } from "react";
 import { act, render } from "../../../test/render";
-import { RoomComposer } from "./RoomComposer";
+import { RoomComposer, type RoomComposerHandle } from "./RoomComposer";
 
 const environmentId = EnvironmentId.make("env");
 const roomId = RoomId.make("room:1");
@@ -318,5 +319,61 @@ describe("RoomComposer", () => {
     await expect.element(page.getByText(/This room is not bound to a project yet/)).toBeVisible();
     await expect.element(page.getByRole("textbox", { name: "Message the room" })).toBeDisabled();
     await expect.element(page.getByRole("button", { name: "Send" })).toBeDisabled();
+  });
+
+  it("places caret at the end after insertMention and insertText on a non-empty draft and registers asynchronously via callback ref", async () => {
+    setup();
+    let registered: RoomComposerHandle | null = null;
+    function AsyncMountHarness() {
+      const [ready, setReady] = useState(false);
+      if (!ready) {
+        return (
+          <button type="button" onClick={() => setReady(true)}>
+            Mount composer
+          </button>
+        );
+      }
+      return (
+        <RoomComposer
+          composerRef={(handle) => {
+            registered = handle;
+          }}
+          environmentId={environmentId}
+          roomId={roomId}
+          members={[human, lead]}
+          routingMode="router"
+          replyPolicy="mentions"
+          paused={false}
+          archived={false}
+          canPost
+          onPostStart={() => "local:1"}
+          onPostFailed={() => {}}
+          onPostSettled={() => {}}
+        />
+      );
+    }
+
+    await using screen = await render(<AsyncMountHarness />);
+    expect(registered).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Mount composer" }));
+    await expect.poll(() => registered).not.toBeNull();
+
+    const input = page.getByRole("textbox", { name: "Message the room" });
+    await userEvent.type(input, "Existing note");
+
+    await act(async () => {
+      registered!.insertMention("Alpha");
+    });
+    await expect.element(input).toHaveValue("Existing note @Alpha ");
+    const textarea = input.element() as HTMLTextAreaElement;
+    await expect.poll(() => textarea.selectionStart).toBe(textarea.value.length);
+    await expect.poll(() => textarea.selectionEnd).toBe(textarea.value.length);
+
+    await act(async () => {
+      registered!.insertText("terminal snippet");
+    });
+    await expect.element(input).toHaveValue("Existing note @Alpha\n\nterminal snippet");
+    await expect.poll(() => textarea.selectionStart).toBe(textarea.value.length);
+    await expect.poll(() => textarea.selectionEnd).toBe(textarea.value.length);
   });
 });

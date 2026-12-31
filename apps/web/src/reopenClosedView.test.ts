@@ -3,11 +3,13 @@ import {
   type PreviewSessionSnapshot,
   type ScopedThreadRef,
 } from "@n9tools/contracts";
+import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import * as previewRuntime from "./browser/previewRuntime";
 import { type ClosedViewEntry, useClosedViewStore } from "./closedViewStore";
+import { removeLocalStorageItem, setLocalStorageItem } from "./hooks/useLocalStorage";
 import { __setClientSettingsForTests } from "./hooks/useSettings";
 import { readThreadPreviewState, resetPreviewStateForTests } from "./previewStateStore";
 import { planNextReopen, type ReopenOwnerState, reopenClosedView } from "./reopenClosedView";
@@ -172,5 +174,43 @@ describe("planNextReopen", () => {
     );
     expect(plan.drop.map((e) => e.id)).toEqual(dropped);
     expect(plan.restore?.id ?? null).toBe(restored);
+  });
+
+  it("gates workbench-home reopen on roomsLabsEnabled", async () => {
+    const homeEntry: ClosedViewEntry = {
+      id: "home",
+      kind: "panel-tab",
+      threadRef,
+      surface: { kind: "workbench-home", id: "workbench-home" },
+    };
+    setLocalStorageItem("n9code:rooms-labs-enabled", false, Schema.Boolean);
+    try {
+      const planOff = planNextReopen([homeEntry], () => known);
+      expect(planOff.drop.map((e) => e.id)).toEqual(["home"]);
+      expect(planOff.restore).toBeNull();
+
+      const reopenedOff = await reopenClosedView(homeEntry, {
+        openPreview: vi.fn(),
+        workspaceAvailable: true,
+      });
+      expect(reopenedOff).toBe(false);
+
+      setLocalStorageItem("n9code:rooms-labs-enabled", true, Schema.Boolean);
+      const planOn = planNextReopen([homeEntry], () => known);
+      expect(planOn.drop).toEqual([]);
+      expect(planOn.restore?.id).toBe("home");
+
+      const reopenedOn = await reopenClosedView(homeEntry, {
+        openPreview: vi.fn(),
+        workspaceAvailable: true,
+      });
+      expect(reopenedOn).toBe(true);
+      expect(
+        selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, threadRef)
+          .activeSurfaceId,
+      ).toBe("workbench-home");
+    } finally {
+      removeLocalStorageItem("n9code:rooms-labs-enabled");
+    }
   });
 });

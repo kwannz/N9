@@ -42,6 +42,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
 
 import type { MarkdownExtensions } from "../../markdown/wordsHast";
 import { useRoomSnapshotRefresh } from "../../hooks/useRoomSnapshotRefresh";
+import { useStableCallback } from "../../hooks/useStableCallback";
 import { useEnvironmentQuery } from "../../state/query";
 import { environmentSnapshotAtom } from "../../state/shell";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -63,6 +64,7 @@ import {
   type OptimisticRoomMessage,
 } from "../rooms/roomTimeline.logic";
 import { Button } from "../ui/button";
+import { resolveAuthorMember } from "./roomWorkspaceContext.logic";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { OrcaBotAvatar } from "./OrcaBotAvatar";
 
@@ -174,24 +176,6 @@ function authorMemberId(author: RoomMessageAuthor): string {
   return author.name;
 }
 
-function resolveAuthorMember(
-  author: RoomMessageAuthor,
-  members: readonly RoomMember[],
-): RoomMember | undefined {
-  if (author.kind !== "bot") return undefined;
-  if ("instanceId" in author && author.instanceId !== undefined) {
-    const byInstance = members.find((member) => member.instanceId === author.instanceId);
-    if (byInstance !== undefined) return byInstance;
-  }
-  if (author.botId !== undefined) {
-    const byBotId = members.find(
-      (member) => member.sourceBotId === author.botId || member.botId === author.botId,
-    );
-    if (byBotId !== undefined) return byBotId;
-  }
-  return members.find((member) => member.name === author.name);
-}
-
 export function OrcaGroupChatPane(props: {
   readonly environmentId: EnvironmentId;
   readonly roomId: RoomId;
@@ -236,13 +220,10 @@ export function OrcaGroupChatPane(props: {
   const pendingIncrement = useRef(false);
   const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const registerComposer = props.onRegisterComposer;
-  // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- exposes composer handle to parent shell for terminal context insertion
-  useEffect(() => {
-    if (registerComposer === undefined) return;
-    registerComposer(composerRef.current);
-    return () => registerComposer(null);
-  }, [registerComposer]);
+  const setComposerHandle = useStableCallback((handle: RoomComposerHandle | null) => {
+    composerRef.current = handle;
+    props.onRegisterComposer?.(handle);
+  });
 
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- clears pending clipboard feedback timer on unmount
   useEffect(() => {
@@ -594,7 +575,7 @@ export function OrcaGroupChatPane(props: {
                     data-testid="orca-group-owner-message"
                     className="group/owner-msg flex flex-col items-end gap-1"
                   >
-                    <div className="max-w-[80%] rounded-2xl bg-message px-3.5 py-2.5 text-message-foreground">
+                    <div className="max-w-[80%] rounded-2xl bg-message px-3.5 py-2.5 text-message-foreground [&_[data-slot=context-chip]]:[--context-chip-message-ink:var(--context-chip-message)]">
                       <ChatMarkdown
                         text={item.text}
                         extensions={USER_MESSAGE_MARKDOWN}
@@ -866,7 +847,7 @@ export function OrcaGroupChatPane(props: {
 
       <div className="mx-auto w-full max-w-[var(--chat-content-max-width)] shrink-0">
         <RoomComposer
-          composerRef={composerRef}
+          composerRef={setComposerHandle}
           environmentId={props.environmentId}
           roomId={props.roomId}
           members={members}

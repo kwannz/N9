@@ -18,6 +18,7 @@ import {
   type RightPanelSurface,
   useRightPanelStore,
   withoutConversationSurfaces,
+  withoutWorkbenchHomeSurface,
 } from "./rightPanelStore";
 
 const refA = scopeThreadRef("env-1" as EnvironmentId, ThreadId.make("thread-A"));
@@ -1066,6 +1067,77 @@ describe("rightPanelStore", () => {
     expect(migrated.byThreadKey["env-1:thread-A"]?.surfaces).toEqual([
       { id: "workbench-home", kind: "workbench-home" },
       { id: "files", kind: "files" },
+    ]);
+  });
+
+  it("strips workbench-home surfaces for hosts without a workbench panel", () => {
+    const onlyHome = withoutWorkbenchHomeSurface({
+      isOpen: true,
+      activeSurfaceId: "workbench-home",
+      surfaces: [{ id: "workbench-home", kind: "workbench-home" }],
+    });
+    expect(onlyHome).toEqual({ isOpen: false, activeSurfaceId: null, surfaces: [] });
+
+    const withDiff = withoutWorkbenchHomeSurface({
+      isOpen: true,
+      activeSurfaceId: "workbench-home",
+      surfaces: [
+        { id: "workbench-home", kind: "workbench-home" },
+        { id: "diff", kind: "diff" },
+      ],
+    });
+    expect(withDiff).toEqual({
+      isOpen: true,
+      activeSurfaceId: "diff",
+      surfaces: [{ id: "diff", kind: "diff" }],
+    });
+  });
+
+  it("sanitizes corrupted v18 persisted payloads on rehydrate without clobbering actions or terminal observations", async () => {
+    const { storage, name, version } = useRightPanelStore.persist.getOptions();
+    await storage!.setItem(name!, {
+      ...(version === undefined ? {} : { version }),
+      state: {
+        open: "not-a-function",
+        userActionRevisionByThreadKey: null,
+        closeRevisionByThreadKey: null,
+        byThreadKey: {
+          "env-1:thread-A": {
+            isOpen: true,
+            activeSurfaceId: "file:corrupt",
+            surfaces: [
+              { id: "file:corrupt", kind: "file" },
+              { id: "file:ok.ts", kind: "file", relativePath: "ok.ts" },
+            ],
+          },
+        },
+        terminalObservationsByThreadKey: {
+          "env-1:thread-A": { snapshotId: "snap-1", ids: null },
+          "env-1:bad-snapshot": { snapshotId: 123, ids: ["t1"] },
+          "env-1:mixed-ids": { snapshotId: "snap-2", ids: ["t1", 42] },
+          "env-1:good": { snapshotId: "snap-ok", ids: ["t-ok"] },
+        },
+      } as unknown as ReturnType<typeof useRightPanelStore.getState>,
+    });
+
+    await useRightPanelStore.persist.rehydrate();
+    const state = useRightPanelStore.getState();
+
+    expect(typeof state.open).toBe("function");
+    expect(state.userActionRevisionByThreadKey).toEqual({});
+    expect(state.closeRevisionByThreadKey).toEqual({});
+    expect(state.terminalObservationsByThreadKey).toEqual({
+      "env-1:good": { snapshotId: "snap-ok", ids: ["t-ok"] },
+    });
+    expect(() => state.reconcileTerminalSurfaces(refA, [], "snap-1")).not.toThrow();
+    expect(state.byThreadKey["env-1:thread-A"]?.surfaces).toEqual([
+      {
+        id: "file:ok.ts",
+        kind: "file",
+        relativePath: "ok.ts",
+        revealLine: null,
+        revealRequestId: 0,
+      },
     ]);
   });
 

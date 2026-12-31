@@ -12,7 +12,12 @@ import type {
   ThreadPullRequestLink,
 } from "@n9tools/contracts";
 import { scopedThreadKey } from "@n9tools/client-runtime/environment";
-import { isHostPath } from "@n9tools/shared/path";
+import {
+  isHostPath,
+  isNetworkPath,
+  isWindowsDrivePath,
+  isWslSharePath,
+} from "@n9tools/shared/path";
 import { lazy, Suspense, type ReactNode } from "react";
 import { LinkedThreadPane } from "./LinkedThreadPane";
 import SideThreadPane from "./SideThreadPane";
@@ -55,6 +60,46 @@ const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequest
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
 const ThreadN9BotsPanel = lazy(() => trackRequiredChunkLoad(loadThreadN9BotsPanel));
+
+export function isBlockedHostFilePath(filePath: string): boolean {
+  return isNetworkPath(filePath) && !isWslSharePath(filePath);
+}
+
+export function hostFileFallbackCwd(filePath: string): string {
+  const trimmed = filePath.trim();
+  if (isWslSharePath(trimmed)) {
+    const cleaned = trimmed.replace(/[\\/]+$/, "");
+    const wslRoot = /^([\\/]{2}(?:[?.][\\/]UNC[\\/])?wsl(?:\.localhost|\$)[\\/][^\\/]+)/i.exec(
+      cleaned,
+    )?.[1];
+    const lastSep = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
+    if (wslRoot !== undefined && lastSep <= wslRoot.length) return wslRoot;
+    if (lastSep > 0) return cleaned.slice(0, lastSep);
+    return wslRoot ?? "/";
+  }
+  if (trimmed.startsWith("~/") || trimmed.startsWith("~\\")) {
+    const sep = trimmed[1]!;
+    const cleaned = trimmed.replace(/[\\/]+$/, "");
+    const lastSep = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
+    return lastSep <= 1 ? `~${sep}` : cleaned.slice(0, lastSep);
+  }
+  if (isWindowsDrivePath(trimmed)) {
+    const cleaned = trimmed.replace(/[\\/]+$/, "");
+    if (cleaned.length <= 2) {
+      const sep = trimmed[2] === "/" ? "/" : "\\";
+      return `${trimmed.slice(0, 2)}${sep}`;
+    }
+    const lastSep = Math.max(cleaned.lastIndexOf("/"), cleaned.lastIndexOf("\\"));
+    if (lastSep <= 2) {
+      const sep = cleaned[2] === "/" ? "/" : "\\";
+      return `${cleaned.slice(0, 2)}${sep}`;
+    }
+    return cleaned.slice(0, lastSep);
+  }
+  const cleaned = trimmed.replace(/\/+$/, "");
+  const lastSlash = cleaned.lastIndexOf("/");
+  return lastSlash <= 0 ? "/" : cleaned.slice(0, lastSlash);
+}
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -144,7 +189,7 @@ export function RightPanelSurfaceContent(props: {
       return (
         <Suspense fallback={fallback}>
           <DiffPanel
-            key={scopedThreadKey(threadRef)}
+            key={`${scopedThreadKey(threadRef)}:${props.serverThreadRef ? scopedThreadKey(props.serverThreadRef) : "none"}`}
             mode="embedded"
             threadRef={props.serverThreadRef}
             composerDraftTarget={props.composerDraftTarget}
@@ -330,9 +375,18 @@ export function RightPanelSurfaceContent(props: {
       const files = props.files;
       const attachment = surface.kind === "file" ? surface.attachment : undefined;
       const hostFile = surface.kind === "file" && isHostPath(surface.relativePath);
+      if (hostFile && isBlockedHostFilePath(surface.relativePath)) {
+        return null;
+      }
       if (!attachment && !hostFile && (files.projectName === null || !files.workspaceRoot)) {
         return null;
       }
+      const effectiveCwd =
+        files.workspaceRoot && files.workspaceRoot.length > 0
+          ? files.workspaceRoot
+          : hostFile
+            ? hostFileFallbackCwd(surface.relativePath)
+            : "/";
       return (
         <Suspense fallback={fallback}>
           <FilePreviewPanel
@@ -344,7 +398,7 @@ export function RightPanelSurfaceContent(props: {
                   : files.workspaceRoot
             }`}
             environmentId={props.environmentId}
-            cwd={files.workspaceRoot ?? ""}
+            cwd={effectiveCwd}
             projectName={files.projectName ?? ""}
             projectId={files.projectId}
             threadRef={threadRef}

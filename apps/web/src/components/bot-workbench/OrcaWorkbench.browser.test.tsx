@@ -1,18 +1,23 @@
 import { scopeThreadRef } from "@n9tools/client-runtime/environment";
 import {
+  AuthFilesystemReadScope,
   BotId,
   EnvironmentId,
   ProjectId,
   RoomId,
   RoomMemberId,
+  RoomMemberInstanceId,
   ThreadId,
   type RoomSummary,
 } from "@n9tools/contracts";
+import { AsyncResult, Atom } from "effect/reactivity";
 import { useState } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { useRightPanelStore } from "../../rightPanelStore";
+import { projectEnvironment } from "../../state/projects";
+import { environmentSession } from "../../state/session";
 import { render } from "../../../test/render";
 import { WorkspaceModeSwitcher } from "../chat/WorkspaceModeSwitcher";
 import { SidebarChromeFooter } from "../sidebar/SidebarChrome";
@@ -250,12 +255,59 @@ describe("Orca bot-workbench UI", () => {
       .toBeDisabled();
 
     // Opening a file link adds a File Preview tab alongside Items and switches to it.
-    useRightPanelStore.getState().openFile(panelRef, "/work/report.md", 12);
-    await expect
-      .element(screen.getByRole("button", { name: "report.md", exact: true }))
-      .toBeVisible();
-    await userEvent.click(screen.getByRole("button", { name: "Items", exact: true }));
-    await expect.element(screen.getByText("Right activity panel")).toBeVisible();
+    // Even without a workspaceRoot, RightPanelSurfaceContent passes a non-empty parent cwd to projects.readFile.
+    const readFileRequests: Array<{ readonly cwd: string; readonly relativePath: string }> = [];
+    const sessionAtom = Atom.make(
+      AsyncResult.success({
+        authenticated: true,
+        role: "owner" as const,
+        scopes: [AuthFilesystemReadScope],
+      }),
+    );
+    const sessionSpy = vi
+      .spyOn(environmentSession, "sessionStateAtom")
+      .mockReturnValue(sessionAtom as never);
+    const readFileSpy = vi.spyOn(projectEnvironment, "readFile").mockImplementation(((request: {
+      readonly input: { readonly cwd: string; readonly relativePath: string };
+    }) => {
+      readFileRequests.push(request.input);
+      return Atom.make(
+        AsyncResult.success({
+          relativePath: request.input.relativePath,
+          contents: "# Host Preview Ready\nHello from parent cwd",
+          truncated: false,
+          sizeBytes: 42,
+        }),
+      );
+    }) as never);
+    try {
+      useRightPanelStore.getState().openFile(panelRef, "/work/report.md", 12);
+      await expect
+        .element(screen.getByRole("button", { name: "report.md", exact: true }))
+        .toBeVisible();
+      await expect
+        .poll(() => readFileRequests.some((req) => req.relativePath === "/work/report.md"))
+        .toBe(true);
+      expect(readFileRequests.find((req) => req.relativePath === "/work/report.md")).toEqual({
+        cwd: "/work",
+        relativePath: "/work/report.md",
+      });
+      await expect.element(screen.getByText(/Hello from parent cwd/)).toBeVisible();
+
+      // Unsafe SMB/UNC paths are blocked before issuing any projects.readFile request.
+      const countBeforeSmb = readFileRequests.length;
+      useRightPanelStore.getState().openFile(panelRef, "\\\\evil\\share\\secret.txt");
+      await expect
+        .element(screen.getByRole("button", { name: "secret.txt", exact: true }))
+        .toBeVisible();
+      expect(readFileRequests.length).toBe(countBeforeSmb);
+
+      await userEvent.click(screen.getByRole("button", { name: "Items", exact: true }));
+      await expect.element(screen.getByText("Right activity panel")).toBeVisible();
+    } finally {
+      readFileSpy.mockRestore();
+      sessionSpy.mockRestore();
+    }
 
     // Right panel toggle closes and reopens the panel.
     await userEvent.click(screen.getByRole("button", { name: "Toggle right panel" }));
@@ -394,5 +446,93 @@ describe("Orca bot-workbench UI", () => {
     await expect.element(modeScreen.getByRole("button", { name: "Canvas" })).toBeVisible();
     expect(modeScreen.getByRole("button", { name: "AgentBot (ANC)" }).elements()).toHaveLength(0);
     modeContainer.remove();
+  });
+
+  it("allows collapsing an initially highlighted member in OrcaGroupSettingsPanel and disables right panel toggle on empty loading shells", async () => {
+    const envId = EnvironmentId.make("env-settings");
+    const roomId = RoomId.make("room:highlight");
+    const memberId = RoomMemberId.make("mem:alpha");
+    const summary: RoomSummary = {
+      room: {
+        id: roomId,
+        name: "Highlight Room",
+        projectId: ProjectId.make("proj:1"),
+        folders: [ProjectId.make("proj:1")],
+        hostThreadId: ThreadId.make("thread:host"),
+        replyPolicy: "mentions",
+        handoffLimit: 8,
+        epoch: 1,
+        paused: false,
+        archivedAt: null,
+        createdAt: "2026-07-10T09:00:00.000Z",
+        updatedAt: "2026-07-10T11:45:00.000Z",
+      },
+      members: [
+        {
+          roomId,
+          memberId,
+          kind: "bot",
+          botId: BotId.make("bot:alpha"),
+          sourceBotId: BotId.make("bot:alpha"),
+          instanceId: RoomMemberInstanceId.make("rmi:alpha"),
+          status: "active",
+          threadId: ThreadId.make("thread:alpha"),
+          threads: [],
+          name: "Alpha",
+          health: "idle",
+          joinedAt: "2026-07-10T09:00:00.000Z",
+        },
+      ],
+      state: {
+        roomId,
+        epoch: 1,
+        lastSequence: 1,
+        humanUtteranceCount: 0,
+        handoffCount: 0,
+        handoffLimit: 8,
+        paused: false,
+        stopReason: null,
+        watermarks: {},
+        pending: [],
+        openAsks: [],
+        humanUtterances: [],
+      },
+    };
+
+    await using settingsScreen = await render(
+      <OrcaGroupSettingsPanel
+        environmentId={envId}
+        summary={summary}
+        highlightMemberId={memberId}
+        canOperate
+        canAddMember
+        canArchive
+        canDelete
+        onBack={() => {}}
+        onAddMember={() => {}}
+        onOpenMember={() => {}}
+        onToggleArchive={() => {}}
+        onDeleteRoom={() => {}}
+      />,
+    );
+
+    const memberToggle = settingsScreen.getByRole("button", { name: "Alpha" });
+    await expect.element(memberToggle).toHaveAttribute("aria-expanded", "true");
+    await userEvent.click(memberToggle);
+    await expect.element(memberToggle).toHaveAttribute("aria-expanded", "false");
+
+    await using loadingShell = await render(
+      <SidebarProvider>
+        <OrcaWorkbenchShell
+          title="Bot"
+          defaultRightOpen={false}
+          center={<div>Loading Bot…</div>}
+          rightPanel={null}
+        />
+      </SidebarProvider>,
+    );
+    await expect
+      .element(loadingShell.getByRole("button", { name: "Toggle right panel" }))
+      .toBeDisabled();
   });
 });

@@ -35,7 +35,11 @@ export function planNextReopen(
 ): { drop: ClosedViewEntry[]; restore: ClosedViewEntry | null } {
   const drop: ClosedViewEntry[] = [];
   for (const entry of entries) {
-    if (entry.kind === "panel-tab" && entry.surface.kind === "n9-bots" && !roomsLabsEnabled()) {
+    if (
+      entry.kind === "panel-tab" &&
+      (entry.surface.kind === "n9-bots" || entry.surface.kind === "workbench-home") &&
+      !roomsLabsEnabled()
+    ) {
       drop.push(entry);
       continue;
     }
@@ -183,6 +187,10 @@ export async function reopenClosedView(
     case "n9-bots":
       if (!roomsLabsEnabled()) return false;
       panels.open(ref, "n9-bots");
+      break;
+    case "workbench-home":
+      if (!roomsLabsEnabled()) return false;
+      panels.open(ref, "workbench-home");
       break;
     case "workflow-run":
       return false;
