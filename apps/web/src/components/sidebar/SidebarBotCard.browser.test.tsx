@@ -43,6 +43,8 @@ const section = {
 
 const functions = {
   onBackdrop: true,
+  onAddBot: () => {},
+  onNewRoom: () => {},
   buildReportUrl: () => "https://example.invalid",
   onUploadReport: () => Promise.reject(new Error("unused")),
 };
@@ -145,13 +147,46 @@ describe("SidebarBotCardView", () => {
 });
 
 describe("SidebarFunctionCardView", () => {
-  it("renders only diagnostics upload without duplicate Add bot or New room buttons", async () => {
-    await using _screen = await render(<SidebarFunctionCardView {...functions} />);
+  it("shows Add bot, New room, and diagnostics when expanded, runs actions, and omits disallowed buttons", async () => {
+    const onAddBot = vi.fn();
+    const onNewRoom = vi.fn();
+    await using screen = await render(
+      <div className="group" data-collapsible="">
+        <SidebarFunctionCardView {...functions} onAddBot={onAddBot} onNewRoom={onNewRoom} />
+      </div>,
+    );
+    await expect.element(page.getByRole("button", { name: "Add bot" })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "New room" })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Report error to GitHub" }))
+      .toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Add bot" }));
+    expect(onAddBot).toHaveBeenCalledOnce();
+    await userEvent.click(page.getByRole("button", { name: "New room" }));
+    expect(onNewRoom).toHaveBeenCalledOnce();
+
+    await screen.rerender(
+      <div className="group" data-collapsible="">
+        <SidebarFunctionCardView {...functions} onAddBot={null} onNewRoom={null} />
+      </div>,
+    );
     expect(page.getByRole("button", { name: "Add bot" }).elements()).toHaveLength(0);
     expect(page.getByRole("button", { name: "New room" }).elements()).toHaveLength(0);
     await expect
       .element(page.getByRole("button", { name: "Report error to GitHub" }))
       .toBeVisible();
+  });
+
+  it("hides the quick actions card in an icon-collapsed sidebar", async () => {
+    await using screen = await render(
+      <div className="group" data-collapsible="icon">
+        <SidebarFunctionCardView {...functions} />
+      </div>,
+    );
+    const cardEl = screen.container.querySelector<HTMLElement>(
+      "[data-testid=sidebar-function-card]",
+    )!;
+    expect(cardEl.offsetParent).toBeNull();
   });
 
   it("returns quietly without opening fallback URL or warning toast when preview upload is cancelled", async () => {

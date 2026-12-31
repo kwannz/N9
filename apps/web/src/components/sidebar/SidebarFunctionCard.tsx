@@ -1,9 +1,12 @@
-// 职责：侧栏顶部的诊断上报快捷入口（报错上传到 GitHub）。
-// 边界：只负责诊断上报，不创建或列出 Bot/房间（见 OrcaBotsSidebarSection.tsx）。
-// 不变量：铺在星空背景上时底板足够深，白字在任何时段与主题下都不低于 4.5:1。
+// 职责：侧栏顶部的功能卡片：添加 Bot、新建房间、报错上传到 GitHub；左侧边栏展开时常驻可见。
+// 边界：只负责快捷入口与诊断上报，不列出 Bot 或房间（见 OrcaBotsSidebarSection.tsx）。
+// 不变量：铺在星空背景上时底板足够深，白字在任何时段与主题下都不低于 4.5:1；无权限或关闭 Labs 的入口不渲染。
+import type { EnvironmentId } from "@n9tools/contracts";
+import { useAtomValue } from "@effect/atom-react";
+import { useNavigate } from "@tanstack/react-router";
 import { T, useGT } from "gt-react";
-import { BugIcon, ExternalLinkIcon } from "lucide-react";
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { BugIcon, ExternalLinkIcon, MessagesSquareIcon, PlusIcon } from "lucide-react";
+import { lazy, memo, Suspense, useEffect, useState, type ReactNode } from "react";
 
 import { useEnvironmentIdentificationMode } from "../../hooks/useSettings";
 import { cn } from "../../lib/utils";
@@ -16,8 +19,18 @@ import {
   type GithubIssueUploadResponse,
 } from "../githubIssueReport";
 import { reportGithubIssueWithPreview } from "../../githubReportPreview";
+import { openBotCreateDialog } from "../rooms/botCreateDialogStore";
+import { botEnvironment, roomEnvironment } from "../rooms/roomAtoms";
+import { useRoomsLabsEnabled } from "../rooms/roomLabs";
 import { Button } from "../ui/button";
+import { useSidebarMobile } from "../ui/sidebar";
 import { toastManager } from "../ui/toast";
+
+const LazyCreateRoomDialog = lazy(() =>
+  import("../rooms/CreateRoomDialog").then((module) => ({
+    default: module.CreateRoomDialog,
+  })),
+);
 
 function openUrl(url: string) {
   const api = readLocalApi();
@@ -64,6 +77,9 @@ function CardAction(props: {
 
 export function SidebarFunctionCardView(props: {
   readonly onBackdrop: boolean;
+  /** Null when the person may not add bots, or the bots feature is off. */
+  readonly onAddBot: (() => void) | null;
+  readonly onNewRoom: (() => void) | null;
   readonly buildReportUrl: () => string;
   readonly onUploadReport: () => Promise<GithubIssueUploadResponse>;
 }) {
@@ -128,6 +144,34 @@ export function SidebarFunctionCardView(props: {
         onBackdrop ? "bg-black/75 ring-white/20" : "ring-sidebar-border",
       )}
     >
+      {props.onAddBot === null && props.onNewRoom === null ? null : (
+        <div className="grid auto-cols-fr grid-flow-col gap-1.5">
+          {props.onAddBot === null ? null : (
+            <CardAction
+              onBackdrop={onBackdrop}
+              testId="sidebar-add-bot-button"
+              onClick={props.onAddBot}
+            >
+              <PlusIcon aria-hidden="true" />
+              <span className="truncate">
+                <T>Add bot</T>
+              </span>
+            </CardAction>
+          )}
+          {props.onNewRoom === null ? null : (
+            <CardAction
+              onBackdrop={onBackdrop}
+              testId="sidebar-new-room-button"
+              onClick={props.onNewRoom}
+            >
+              <MessagesSquareIcon aria-hidden="true" />
+              <span className="truncate">
+                <T>New room</T>
+              </span>
+            </CardAction>
+          )}
+        </div>
+      )}
       <CardAction
         onBackdrop={onBackdrop}
         disabled={isReporting}
@@ -145,10 +189,18 @@ export function SidebarFunctionCardView(props: {
 }
 
 function ConnectedSidebarFunctionCard(props: {
+  readonly environmentId: EnvironmentId;
   readonly serverVersion: string | null;
   readonly serverPlatform: string | null;
   readonly onBackdrop: boolean;
 }) {
+  const { environmentId } = props;
+  const navigate = useNavigate();
+  const { isMobile, setOpenMobile } = useSidebarMobile();
+  const labsEnabled = useRoomsLabsEnabled();
+  const canCreateBot = useAtomValue(botEnvironment.create.permissionAtom(environmentId));
+  const canCreateRoom = useAtomValue(roomEnvironment.create.permissionAtom(environmentId));
+  const [createRoomOpen, setCreateRoomOpen] = useState(false);
   // oxlint-disable-next-line n9code/no-unreasoned-state-sync -- subscribes to window error and unhandledrejection events for redacted diagnostics
   useEffect(() => installRecentRuntimeErrorCapture(), []);
   const report = {
@@ -158,11 +210,47 @@ function ConnectedSidebarFunctionCard(props: {
     serverPlatform: props.serverPlatform,
   };
   return (
-    <SidebarFunctionCardView
-      onBackdrop={props.onBackdrop}
-      buildReportUrl={() => buildGithubDiagnosticsIssueUrl(report)}
-      onUploadReport={() => reportGithubIssueWithPreview(report)}
-    />
+    <>
+      <SidebarFunctionCardView
+        onBackdrop={props.onBackdrop}
+        onAddBot={
+          labsEnabled && canCreateBot
+            ? () => {
+                if (isMobile) setOpenMobile(false);
+                openBotCreateDialog(environmentId);
+              }
+            : null
+        }
+        onNewRoom={
+          labsEnabled && canCreateRoom
+            ? () => {
+                if (isMobile) setOpenMobile(false);
+                setCreateRoomOpen(true);
+              }
+            : null
+        }
+        buildReportUrl={() => buildGithubDiagnosticsIssueUrl(report)}
+        onUploadReport={() => reportGithubIssueWithPreview(report)}
+      />
+      {createRoomOpen && labsEnabled ? (
+        <Suspense fallback={null}>
+          <LazyCreateRoomDialog
+            environmentId={environmentId}
+            open
+            onOpenChange={setCreateRoomOpen}
+            onCreated={(roomId) => {
+              setCreateRoomOpen(false);
+              if (isMobile) setOpenMobile(false);
+              void navigate({
+                to: "/rooms/$roomId",
+                params: { roomId },
+                search: { env: environmentId },
+              });
+            }}
+          />
+        </Suspense>
+      ) : null}
+    </>
   );
 }
 
@@ -173,6 +261,7 @@ export const SidebarFunctionCard = memo(function SidebarFunctionCard() {
   const serverInfo = primaryEnvironment.serverConfig?.environment;
   return (
     <ConnectedSidebarFunctionCard
+      environmentId={primaryEnvironment.environmentId}
       serverVersion={serverInfo?.serverVersion ?? null}
       serverPlatform={serverInfo ? `${serverInfo.platform.os}/${serverInfo.platform.arch}` : null}
       onBackdrop={onBackdrop}

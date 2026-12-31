@@ -1,11 +1,13 @@
-// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小 hook/组件替身验证侧栏 Bot 卡片与 All bots 的导航目标。
+// oxlint-disable n9code/no-mock-soup-in-tests -- 以最小 hook/组件替身验证侧栏 Bot 卡片与顶部快捷入口的导航和弹窗行为。
 import { EnvironmentId, type Bot } from "@n9tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 
 const state = vi.hoisted(() => ({
   navigations: [] as Array<unknown>,
   bots: [] as ReadonlyArray<Bot>,
+  createRoomDialogMounts: 0,
+  setOpenMobile: vi.fn(),
 }));
 
 vi.mock(import("@tanstack/react-router"), async (original) => {
@@ -70,6 +72,7 @@ vi.mock(import("../rooms/roomAtoms"), async () => {
     },
     roomEnvironment: {
       list: () => ({ __key: "rooms-list" }),
+      create: { permissionAtom: () => Atom.make(true) },
       archive: { label: "rooms.archive", permissionAtom: () => Atom.make(true) },
       delete: { label: "rooms.delete", permissionAtom: () => Atom.make(true) },
     },
@@ -78,17 +81,47 @@ vi.mock(import("../rooms/roomAtoms"), async () => {
 
 vi.mock(import("../rooms/roomLabs"), () => ({ useRoomsLabsEnabled: () => true }) as never);
 
+vi.mock(
+  import("../rooms/CreateRoomDialog"),
+  () =>
+    ({
+      CreateRoomDialog: ({
+        open,
+        onOpenChange,
+        onCreated,
+      }: {
+        readonly open: boolean;
+        readonly onOpenChange: (open: boolean) => void;
+        readonly onCreated: (roomId: string) => void;
+      }) => {
+        state.createRoomDialogMounts += 1;
+        return open ? (
+          <div role="dialog" aria-label="New room">
+            <button type="button" onClick={() => onCreated("room:new")}>
+              create-room-submit
+            </button>
+            <button type="button" onClick={() => onOpenChange(false)}>
+              create-room-close
+            </button>
+          </div>
+        ) : null;
+      },
+    }) as never,
+);
+
 vi.mock(import("../ui/sidebar"), async (original) => {
   const actual = await original<typeof import("../ui/sidebar")>();
   return {
     ...actual,
-    useSidebarMobile: () => ({ isMobile: false, setOpenMobile: vi.fn() }),
+    useSidebarMobile: () => ({ isMobile: false, setOpenMobile: state.setOpenMobile }),
   } as never;
 });
 
 import "~/index.css";
 import { render } from "../../../test/render";
+import { closeBotCreateDialog, useBotCreateDialogRequest } from "../rooms/botCreateDialogStore";
 import { SidebarBotCard } from "./SidebarBotCard";
+import { SidebarFunctionCard } from "./SidebarFunctionCard";
 
 function makeBot(index: number): Bot {
   return {
@@ -136,5 +169,56 @@ describe("SidebarBotCard navigation", () => {
     expect(state.navigations).toEqual([
       { to: "/bots", search: { env: EnvironmentId.make("env:1") } },
     ]);
+  });
+
+  it("keeps Add bot and New room visible when expanded, triggers bot and lazy room dialogs, and hides when icon-collapsed", async () => {
+    state.navigations = [];
+    state.createRoomDialogMounts = 0;
+    closeBotCreateDialog();
+    try {
+      await using screen = await render(
+        <div className="group" data-collapsible="">
+          <SidebarFunctionCard />
+        </div>,
+      );
+
+      await expect.element(page.getByRole("button", { name: "Add bot" })).toBeVisible();
+      await expect.element(page.getByRole("button", { name: "New room" })).toBeVisible();
+      await expect
+        .element(page.getByRole("button", { name: "Report error to GitHub" }))
+        .toBeVisible();
+      expect(state.createRoomDialogMounts).toBe(0);
+
+      await userEvent.click(page.getByRole("button", { name: "Add bot" }));
+      expect(useBotCreateDialogRequest.getState().request).toMatchObject({
+        environmentId: EnvironmentId.make("env:1"),
+      });
+
+      await userEvent.click(page.getByRole("button", { name: "New room" }));
+      await expect.element(page.getByRole("dialog", { name: "New room" })).toBeVisible();
+      expect(state.navigations).toEqual([]);
+
+      await userEvent.click(page.getByRole("button", { name: "create-room-submit" }));
+      await expect.element(page.getByRole("dialog", { name: "New room" })).not.toBeInTheDocument();
+      expect(state.navigations).toEqual([
+        {
+          to: "/rooms/$roomId",
+          params: { roomId: "room:new" },
+          search: { env: EnvironmentId.make("env:1") },
+        },
+      ]);
+
+      await screen.rerender(
+        <div className="group" data-collapsible="icon">
+          <SidebarFunctionCard />
+        </div>,
+      );
+      const cardEl = screen.container.querySelector<HTMLElement>(
+        "[data-testid=sidebar-function-card]",
+      )!;
+      expect(cardEl.offsetParent).toBeNull();
+    } finally {
+      closeBotCreateDialog();
+    }
   });
 });
